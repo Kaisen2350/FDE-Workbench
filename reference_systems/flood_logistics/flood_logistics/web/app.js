@@ -115,8 +115,9 @@ function parseAmount(text) {
 const typed = value => plain(D(value)).replace('.', ',');
 
 // Same patterns as domain/privacy.py, so an offline entry is not refused hours later
-const PERSONAL = [/[\w.+-]+@[\w-]+\.\w+/, /(^|\D)(\+?595|0)[\s.-]?9\d{2}[\s.-]?\d{3}[\s.-]?\d{3}(?!\d)/, /(^|[^\d.])\d{1,2}\.\d{3}\.\d{3}(?![\d.])/, /(^|\W)(c\.?\s?i\.?|c[eé]dula|ruc)(\W{1,12}|)\d{5,}/i, /(^|[^\w-])[1-9]\d{6}(?!\d)/];
-const personal = text => PERSONAL.some(p => p.test(text)) ? 'Parece haber una cédula, un teléfono o un correo. Quítelo y use una referencia sin datos personales.' : null;
+const PERSONAL = [/[\w.+-]+@[\w-]+\.\w+/, /(^|\D)(\+?595|0)[\s.()-]*9\d{2}([\s.()-]*\d){6}(?!\d)/, /(^|[^\d.])\d{1,2}\.\d{3}\.\d{3}(?![\d.])/, /(^|[^\wáéíóúñ])(c\.?\s?i\.?|c[eé]dula|ruc)[^\wáéíóúñ]{0,12}\d([\s.]?\d){4,}/i, /(^|[^\w-])[1-9]\d{6}(?!\d)/];
+const MONEY = /(^|[^\w])(gs\.?|₲|pyg)\s*[1-9][\d.]*|(^|[^\w])[1-9][\d.]*\s*(de\s+)?(gs(?!\w)|₲|guaran[ií]es)/gi;
+const personal = text => PERSONAL.some(p => p.test(text.replace(MONEY, ' '))) ? 'Parece haber una cédula, un teléfono o un correo. Quítelo y use una referencia sin datos personales.' : null;
 
 // ---------- Time: always Paraguay, UTC-3 ----------
 const two = n => String(n).padStart(2, '0');
@@ -190,6 +191,7 @@ const missing = a => D(a.base_amount) - D(a.delivered) - D(a.returned) - D(a.los
 const reportsOf = d => all('confirmations').filter(c => c.dispatch_id === d.id).sort((a, b) => a.captured_at.localeCompare(b.captured_at));
 const evidenceOf = c => all('evidence').filter(e => e.confirmation_id === c.id);
 const evidenceText = e => `${EVIDENCE[e.kind]}: ${e.reference}${e.description ? ' · ' + e.description : ''}`;
+const ownRequest = r => r.created_by === S.me.username && policy().require_two_people;
 const duplicateOpen = r => Boolean(r.possible_duplicate_of) && r.state === 'RECEIVED' && open(['POSSIBLE_DUPLICATE', 'CONFLICTING_QUANTITY'], { request_id: r.id }).length > 0;
 const conflictOf = id => all('conflicts').find(c => c.record_id === id);
 const tone = {
@@ -240,7 +242,7 @@ async function api(path, options = {}) {
   if (response.status >= 500 || !body || !body.message) throw { code: 'SERVER', message: 'El sistema tuvo un error. Lo que escribió sigue acá. Intente de nuevo en un momento.' };
   throw body;
 }
-const send = (command, payload, op_id) => api('/api/commands', { method: 'POST', json: { op_id, command, payload, base_version: null } });
+const send = (command, payload, op_id, base_version = null) => api('/api/commands', { method: 'POST', json: { op_id, command, payload, base_version } });
 function setOnline(value) { value = value && navigator.onLine; if (S.online !== value) { S.online = value; status(); } }
 function needLogin(reason) {
   if (S.login === reason || !S.me) return;
@@ -384,13 +386,13 @@ function form({ fields, submit, test, saveTest, needsNetwork, save, danger }) {
 // Online command as a form: send, bring fresh data, go on
 const online = (command, spec) => form({ needsNetwork: true, danger: RISKY.includes(command), submit: spec.submit || COMMAND[command], ...spec, save: async (values, op_id) => {
   let result;
-  try { result = await send(command, spec.payload(values), op_id); } catch (refusal) { if (spec.refused) spec.refused(refusal); if (refusal.code !== 'NO_ANSWER') refresh(); throw refusal; }
+  try { result = await send(command, spec.payload(values), op_id, spec.version); } catch (refusal) { if (spec.refused) spec.refused(refusal); if (refusal.code !== 'NO_ANSWER') refresh(); throw refusal; }
   S.dirty = false;
   await refresh();
   go(typeof spec.then === 'function' ? spec.then(result) : spec.then);
   notify(spec.done || 'Listo: ' + COMMAND[command].toLowerCase() + '.');
 } });
-const run = spec => command => online(command, spec);
+const run = spec => (command, record) => online(command, { ...spec, version: record && record.version }); // the version on screen
 const reason = (label = 'Motivo') => field('reason', label, 'area', { private: true });
 
 function unitChoices(it) {
@@ -473,8 +475,8 @@ function loginView() {
         try { await Store.setSession(me); } catch (failure) { stored = false; }
         S.me = me; S.login = null;
         if (!same) { S.snap = await Store.loadSnapshot().catch(() => null); S.report = null; S.history = {}; }
+        go(same && S.after && S.after !== '#/entrar' ? S.after : '#/'); // before the data arrives, so it cannot close a form opened meanwhile
         await refresh();
-        go(same && S.after && S.after !== '#/entrar' ? S.after : '#/');
         if (!stored) notify('Este navegador no permite guardar datos. No va a poder trabajar sin conexión.', 'bad');
         kick();
       } catch (refusal) {
@@ -588,9 +590,10 @@ function requestView(id) {
   return [head,
     pending && note(`Hay un cambio guardado en este equipo, sin enviar: ${linesText(pending.payload.lines)}. Podrá editar otra vez después de que se envíe.`, 'warn'),
     conflict && note('Hay dos versiones de este pedido. No se puede verificar hasta elegir una. ', 'bad', can('conflict.resolve') && h('a', { href: '#/conflicto/' + conflict.id }, 'Comparar')),
+    received && ownRequest(r) && has('VERIFIER') && note('Usted registró este pedido. Debe verificarlo otra persona.'),
     dup && note('Se parece a otro pedido: mismo sitio y mismo artículo. ', 'warn', h('a', { href: '#/pedidos/' + r.possible_duplicate_of }, r.possible_duplicate_of)),
     r.duplicate_of && note('Es duplicado de ', '', h('a', { href: '#/pedidos/' + r.duplicate_of }, r.duplicate_of)),
-    actions(dup && act('request.decide_duplicate', [id], null, 'primary'), received && !dup && !conflict && act('request.verify', [id], null, 'primary'),
+    actions(dup && act('request.decide_duplicate', [id], null, 'primary'), received && !dup && !conflict && !ownRequest(r) && act('request.verify', [id], null, 'primary'),
       received && can('request.update') && !pending && (!onlyField() || r.created_by === S.me.username) && h('a', { href: `#/pedidos/${id}/editar`, cls: 'button', test: 'request-edit' }, 'Editar'),
       received && !dup && !conflict && act('request.reject', [id]), act('request.assign_owner', [id]),
       r.state === 'VERIFIED' && Object.values(r.progress).every(p => [p.proposed, p.authorized, p.in_transit].every(v => D(v) === 0n)) && act('request.close_unmet', [id])),
@@ -1059,7 +1062,7 @@ function doView(command, id, extra) {
   const record = find(store, id);
   if (!record) return lost(screen.slice(0, -1), 'Volver');
   const [shown, makeForm] = DO[command](record, extra);
-  return [back(['vehicles', 'exceptions'].includes(store) ? screen.slice(0, -1) : screen + enc(store === 'confirmations' ? record.dispatch_id : id), 'Volver'), title(COMMAND[command]), shown, makeForm(command)];
+  return [back(['vehicles', 'exceptions'].includes(store) ? screen.slice(0, -1) : screen + enc(store === 'confirmations' ? record.dispatch_id : id), 'Volver'), title(COMMAND[command]), shown, makeForm(command, record)];
 }
 
 // ---------- Frame ----------

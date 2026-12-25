@@ -44,28 +44,37 @@ def save_user(db: Database, now: datetime, by: str, username: str, roles: Iterab
         raise DomainError("INVALID_USER", "Usuario o roles no válidos.")
     if "ADMIN" in names.split(",") and names != "ADMIN":
         raise DomainError("INVALID_USER", "Quien administra usuarios no puede operar. Use otra cuenta.")
+    encoded = _encode(password)
     with db.transaction() as tx:
         tx.execute("DELETE FROM users WHERE username = ?", (username,))
         tx.execute("DELETE FROM sessions WHERE username = ?", (username,))
         tx.execute("INSERT INTO users (username, roles, password_hash, active, failed_logins, locked_until) VALUES (?, ?, ?, 1, 0, '')",
-                   (username, names, _encode(password)))
-        audit.append(tx, now, by, "", "user.save", "APPLIED", "User", username, details={"roles": names})
+                   (username, names, encoded))
+        audit.append(tx, now, by, "", "user.save", "APPLIED", "User", username, details={"roles": names, "record_sha256": audit.user_digest(username, names, encoded, 1)})
 
 
 def deactivate_user(db: Database, now: datetime, by: str, username: str) -> None:
     with db.transaction() as tx:
-        if tx.execute("UPDATE users SET active = 0 WHERE username = ?", (username,)).rowcount != 1:
+        row = tx.one("SELECT roles, password_hash FROM users WHERE username = ?", (username,))
+        if not row:
             raise DomainError("UNKNOWN_USER", "No existe ese usuario.")
+        tx.execute("UPDATE users SET active = 0 WHERE username = ?", (username,))
         tx.execute("DELETE FROM sessions WHERE username = ?", (username,))
-        audit.append(tx, now, by, "", "user.deactivate", "APPLIED", "User", username)
+        audit.append(tx, now, by, "", "user.deactivate", "APPLIED", "User", username,
+                     details={"record_sha256": audit.user_digest(username, row[0], row[1], 0)})
 
 
 def log_in(db: Database, now: datetime, username: str, password: str) -> str:
     """Return a session token. Only its hash is stored."""
+    find = "SELECT roles, password_hash, failed_logins, locked_until FROM users WHERE username = ? AND active = 1"
+    with db.reading() as tx:
+        row = tx.one(find, (username,))
+    checked = row[1] if row else _DUMMY
+    correct = _matches(password, checked)  # slow on purpose, so it runs before taking the write turn
     with db.transaction() as tx:
-        row = tx.one("SELECT roles, password_hash, failed_logins, locked_until FROM users WHERE username = ? AND active = 1", (username,))
+        row = tx.one(find, (username,))
+        correct = correct and bool(row) and row[1] == checked
         locked = bool(row and row[3] and row[3] > now.isoformat())
-        correct = _matches(password, row[1] if row else _DUMMY)
         token = ""
         if row and correct and not locked:
             token = secrets.token_urlsafe(32)

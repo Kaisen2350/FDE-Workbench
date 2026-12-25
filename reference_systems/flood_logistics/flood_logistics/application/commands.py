@@ -1,13 +1,14 @@
 """Inputs for every command. The command name doubles as the permission (see domain/roles.py)."""
 
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional, Type
+from typing import Dict, List, Optional, Tuple, Type
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from flood_logistics.domain import models as m
-from flood_logistics.domain.models import Amount, AmountOrZero, Contract, Id, OptionalText, Ref, Text, UnitCode
+from flood_logistics.domain.models import Amount, AmountOrZero, Contract, Id, NewId, OptionalText, Ref, Text, UnitCode
 
 
 class LineInput(Contract):
@@ -68,7 +69,7 @@ class AssignOwner(Contract):
 
 
 class CreateSite(Contract):
-    id: Id
+    id: NewId
     name: Text
     district: Text
     provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
@@ -96,7 +97,7 @@ class ReportRoute(Contract):
 
 
 class CreateItem(Contract):
-    id: Id
+    id: NewId
     name: Text
     category: m.ItemCategory
     base_unit: UnitCode
@@ -142,7 +143,7 @@ class AuthorizeAllocation(Contract):
 
 
 class CreateVehicle(Contract):
-    id: Id
+    id: NewId
     label: Ref
     mode: m.VehicleMode
     lent_by_org_id: Optional[Id] = None
@@ -224,7 +225,7 @@ class ResolveConflict(Contract):
 
 
 class CreateOrganization(Contract):
-    id: Id
+    id: NewId
     name: Text
     is_sen: bool = False
     provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
@@ -262,8 +263,33 @@ class Operation(Contract):
     captured_by: Optional[str] = None
     device_id: Optional[Id] = None
 
+    @field_validator("captured_at")
+    @classmethod
+    def _utc(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is None:
+            return None
+        # A phone that lost its clock may say 1970. That entry is still kept.
+        try:
+            if value.tzinfo is not None:
+                return value.astimezone(timezone.utc)
+        except OverflowError:
+            pass
+        raise ValueError("La fecha del equipo no es válida.")
+
     @model_validator(mode="after")
-    def _timezone(self) -> "Operation":
-        if self.captured_at and self.captured_at.tzinfo is None:
-            raise ValueError("captured_at necesita zona horaria")
+    def _storable(self) -> "Operation":
+        try:
+            text = json.dumps([self.command, self.payload], ensure_ascii=False, allow_nan=False, default=str)
+            text.encode("utf-8")
+        except ValueError:  # half a character, or a number that is not one
+            raise ValueError("El texto tiene un carácter dañado.")
         return self
+
+
+# Commands about one record. When the device says which version was on screen, a newer one is refused.
+SUBJECTS: Dict[str, Tuple[Type[m.Record], str]] = {
+    "request.verify": (m.ReliefRequest, "request_id"), "request.reject": (m.ReliefRequest, "id"),
+    "request.decide_duplicate": (m.ReliefRequest, "request_id"), "request.close_unmet": (m.ReliefRequest, "id"),
+    "allocation.authorize": (m.Allocation, "allocation_id"), "dispatch.authorize": (m.Dispatch, "dispatch_id"),
+    "dispatch.depart": (m.Dispatch, "dispatch_id"), "delivery.verify": (m.DeliveryConfirmation, "confirmation_id"),
+}

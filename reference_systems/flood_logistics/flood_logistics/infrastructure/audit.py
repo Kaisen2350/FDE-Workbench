@@ -25,6 +25,10 @@ def canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
+def user_digest(username: str, roles: str, password_hash: str, active: int) -> str:
+    return digest(canonical([username, roles, password_hash, active]))
+
+
 def append(tx: Transaction, at: datetime, actor: str, roles: str, command: str, outcome: str,
            record_kind: str = "", record_id: str = "", from_state: str = "", to_state: str = "",
            details: Optional[Dict[str, Any]] = None) -> None:
@@ -51,9 +55,13 @@ def verify(tx: Transaction) -> Dict[str, Any]:
         if "movement_sha256" in details:
             movements[details["movement"]] = details["movement_sha256"]
     for kind, table in TABLES.items():
-        for record_id, payload in tx.all(f"SELECT id, payload FROM {table}"):
-            if expected.pop((kind, record_id), None) != digest(payload):
+        for record_id, payload, version, state in tx.all(f"SELECT id, payload, version, state FROM {table}"):
+            content = json.loads(payload)
+            if expected.pop((kind, record_id), None) != digest(payload) or (version, state) != (content["version"], content.get("state", "")):
                 return {"valid": False, "entries": count, "problem": f"{kind} {record_id} no coincide con la auditoría."}
+    for username, roles, password_hash, active in tx.all("SELECT username, roles, password_hash, active FROM users"):
+        if expected.pop(("User", username), None) != user_digest(username, roles, password_hash, active):
+            return {"valid": False, "entries": count, "problem": f"La cuenta {username} no coincide con la auditoría."}
     if expected:
         kind, record_id = next(iter(expected))
         return {"valid": False, "entries": count, "problem": f"Falta {kind} {record_id}."}

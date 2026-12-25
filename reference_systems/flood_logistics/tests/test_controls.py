@@ -17,7 +17,7 @@ from flood_logistics.domain.models import Provenance
 from flood_logistics.domain.policies import Policy
 from flood_logistics.domain.roles import PERMISSIONS, Role
 from flood_logistics.domain.states import TRANSITIONS
-from flood_logistics.infrastructure import audit, backup
+from flood_logistics.infrastructure import audit, backup, users
 from flood_logistics.infrastructure.database import Database
 from flood_logistics.synthetic import actor
 from tests.support import PASSWORD, POSTGRES, WorkflowCase
@@ -66,7 +66,7 @@ class Controls(WorkflowCase):
         proposals = []
         for number in range(4):
             request = self.new_request(item="FRAZADA", amount=100, unit="unidad", ref=f"LISTA-{number}")
-            if number:
+            for _ in range(number):  # it looks like each earlier one, and a person decides on each
                 self.run_as("verifica", "request.decide_duplicate", request_id=request, is_duplicate=False, reason="Otro grupo")
             self.verify(request, 100)
             proposals.append(self.propose(request, "blankets", 100, "unidad"))
@@ -91,6 +91,9 @@ class Controls(WorkflowCase):
                 "UPDATE audit_log SET actor = 'otro' WHERE seq = 5",
                 "DELETE FROM audit_log WHERE seq = (SELECT MAX(seq) FROM audit_log)",
                 "UPDATE stock_movements SET on_hand_delta = on_hand_delta + 1 WHERE seq = 1",
+                "UPDATE requests SET state = 'VERIFIED'",
+                "UPDATE users SET roles = 'APPROVER' WHERE username = 'demo-campo'",
+                "UPDATE users SET active = 0 WHERE username = 'demo-campo'",
                 f"DELETE FROM requests WHERE id = '{request}'"):
             with self.subTest(damage), self.assertRaises(ZeroDivisionError), self.db.transaction() as tx:
                 tx.execute(damage)
@@ -111,6 +114,32 @@ class Controls(WorkflowCase):
         for section in ("lots", "exceptions", "users"):
             self.assertNotIn(section, mine)
         self.refused("NOT_YOUR_DISPATCH", "campo2", "dispatch.fail", id=dispatch, reason="x")
+
+    def test_nobody_verifies_a_request_they_registered(self):
+        request = self.run_as("verifica", "request.create", self.request_payload())["id"]
+        self.refused("SAME_PERSON", "verifica", "request.verify", request_id=request, source_checked=True, location_checked=True,
+                     quantity_checked=True, urgency_checked=True, method="x", lines=[{"line_id": "L1", "verified_base": 800}])
+
+    def test_route_closure_is_not_replaced_by_someone_using_the_same_source_name(self):
+        for who, status in (("campo", "CLOSED"), ("campo2", "PASSABLE")):
+            self.clock.advance(minutes=1)
+            answer = self.run_as(who, "route.report", route="RUTA-DEMO-9", status=status, source="Policía ficticia")
+        self.assertEqual(answer["assessment"], "CONFLICTING")
+
+    def test_site_locations_only_reach_roles_that_need_them(self):
+        for who, sees in (("carga", False), ("deposito", False), ("admin", False), ("campo", True), ("verifica", True), ("autoriza", True)):
+            site = self.find("sites", "SITIO-A", who)
+            self.assertEqual("Predio ficticio" in str(site), sees, who)
+            self.assertEqual(site["current_check"]["status"], "OPEN")
+
+    def test_records_are_not_called_synthetic_once_real_data_is_enabled(self):
+        real = Service(self.db, Policy(synthetic_only=False), self.clock)
+        request = real.run(actor("demo-carga"), "request.create", self.request_payload())["id"]
+        self.verify(request)
+        allocation = real.run(actor("demo-coordina"), "allocation.propose", {
+            "request_id": request, "line_id": "L1", "lot_id": self.lots["water"], "amount": 1, "unit": "bidon"})["id"]
+        self.assertEqual(self.find("allocations", allocation)["provenance"], "CUSTOMER_PROVIDED")
+        self.assertFalse(report.build(real, actor("demo-coordina"))["synthetic_only"])
 
     # HTTP
 
@@ -174,12 +203,18 @@ class Controls(WorkflowCase):
     @unittest.skipIf(POSTGRES, "PostgreSQL uses pg_dump")
     def test_backup_and_restore(self):
         kept = self.new_request()
+        users.log_in(self.db, self.clock(), "demo-carga", PASSWORD)
         manifest = backup.back_up(self.db, self.folder.name + "/copias", self.clock())
         lost = self.new_request(ref="LISTA-02")
         file = f"{self.folder.name}/copias/{manifest['file']}"
+        self.assertEqual({Path(p).stat().st_mode & 0o077 for p in (file, self.db.url)}, {0}, "only this account can read them")
         result = backup.restore(file, self.db.url, self.clock())
         self.assertEqual(result["audit"]["head_hash"], manifest["audit"]["head_hash"])
         self.assertEqual([r["id"] for r in self.view()["requests"]], [kept])
+        with self.db.reading() as tx:
+            self.assertEqual(tx.one("SELECT COUNT(*) FROM sessions")[0], 0, "a restore brings back no open session")
+        with self.assertRaises(DomainError):
+            Database(self.folder.name + "/mal-escrito.sqlite3", must_exist=True)
         aside = Service(Database(result["previous_database"]), Policy(), self.clock)
         with aside.db.reading() as tx:
             self.assertTrue(tx.one("SELECT 1 FROM requests WHERE id = ?", (lost,)), "the replaced database is kept")

@@ -5,7 +5,7 @@ import io
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
 from pydantic import ValidationError
 
@@ -23,7 +23,7 @@ COLUMNS = {
     "requests": ["shelter_id", "item_id", "amount", "unit", "urgency", "channel", "source_reference", "needed_by", "notes"],
 }
 COMMANDS = {"lots": "lot.receive", "requests": "request.create"}
-MAX_ROWS = 2000
+MAX_ROWS = 1000
 
 
 def parse_amount(text: str) -> Decimal:
@@ -43,14 +43,18 @@ def parse_date(text: str) -> date:
     raise DomainError("INVALID_DATE", f"«{text[:20]}» no es una fecha válida. Use 2026-12-31 o 31/12/2026.")
 
 
-def _rows(kind: str, text: str) -> List[Dict[str, str]]:
+def _rows(kind: str, text: str) -> List[Tuple[int, Dict[str, str]]]:
+    """Each row with its line number in the file. Blank rows are skipped."""
     text = text.removeprefix("\ufeff")
     header = text.split("\n", 1)[0]
     reader = csv.DictReader(io.StringIO(text), delimiter=";" if header.count(";") > header.count(",") else ",")
-    if [h.strip() for h in reader.fieldnames or []] != COLUMNS[kind]:
-        raise DomainError("WRONG_COLUMNS", f"Las columnas deben ser: {', '.join(COLUMNS[kind])}.")
-    reader.fieldnames = COLUMNS[kind]
-    rows = list(reader)
+    try:
+        if [h.strip() for h in reader.fieldnames or []] != COLUMNS[kind]:
+            raise DomainError("WRONG_COLUMNS", f"Las columnas deben ser: {', '.join(COLUMNS[kind])}.")
+        reader.fieldnames = COLUMNS[kind]
+        rows = [(reader.line_num, row) for row in reader if any(row.values())]
+    except csv.Error:
+        raise DomainError("UNREADABLE_FILE", "No se pudo leer el archivo. Guárdelo de nuevo como CSV UTF-8.")
     if not rows or len(rows) > MAX_ROWS:
         raise DomainError("WRONG_SIZE", f"El archivo debe tener entre 1 y {MAX_ROWS} filas.")
     return rows
@@ -88,10 +92,10 @@ def import_csv(service: Service, actor: Actor, kind: str, text: str, commit: boo
 
     try:
         with service.db.transaction() as tx:
-            repo = Repository(tx, now, actor.username, roles, f"import.{kind}", {"file_sha256": file_hash})
+            repo = Repository(tx, now, actor.username, roles, f"import.{kind}", {"file_sha256": file_hash}, provenance)
             if repo.processed(f"csv-{kind}-{file_hash}"):
                 raise DomainError("FILE_ALREADY_IMPORTED", "Este archivo ya fue importado.")
-            for number, row in enumerate(rows, start=2):
+            for number, row in rows:
                 op = Operation(op_id=audit.digest(f"{file_hash}:{number}"), command=command, payload={})
                 try:
                     data = PAYLOADS[command].model_validate(_payload(kind, row, provenance.value))

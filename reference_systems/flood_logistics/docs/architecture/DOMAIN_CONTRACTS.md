@@ -24,14 +24,14 @@ Source of truth: `flood_logistics/domain/models.py`. The tables here are generat
 | ResourceItem | `name`, `category`, `base_unit`, `packs`?, `contents`? |
 | InventoryLot | `item_id`, `warehouse`, `supplied_by_org_id`, `received_amount`, `received_unit`, `received_base`, `expires_on`?, `source_document`, `state`? |
 | Shelter | `name`, `district`, `checks`?, `authorizations`? |
-| ReliefRequest | `shelter_id`, `lines`, `urgency`, `channel`, `source_reference`, `needed_by`?, `notes`?, `owner`, `captured_at`, `state`?, `possible_duplicate_of`?, `duplicate_of`?, `verification`?, `close_reason`? |
+| ReliefRequest | `shelter_id`, `lines`, `urgency`, `channel`, `source_reference`, `needed_by`?, `notes`?, `owner`, `captured_at`, `state`?, `possible_duplicate_of`?, `duplicate_of`?, `not_duplicates`?, `verification`?, `close_reason`? |
 | Allocation | `request_id`, `line_id`, `lot_id`, `item_id`, `base_amount`, `state`?, `authorized_by`?, `authorized_at`?, `decision_note`?, `dispatch_id`?, `delivered`?, `returned`?, `lost`? |
 | Vehicle | `label`, `mode`, `lent_by_org_id`?, `state`? |
 | RouteCondition | `route`, `status`, `source`, `observed_at`, `notes`? |
 | Dispatch | `shelter_id`, `allocation_ids`, `vehicle_id`, `operator`, `route`, `state`?, `route_decision`?, `approved_check_id`?, `departed_at`?, `failure_reason`?, `cost`? |
 | EvidenceItem | `confirmation_id`, `kind`, `reference`, `description`?, `captured_at` |
 | DeliveryConfirmation | `dispatch_id`, `lines`, `receiver_role`, `receiver_ref`?, `captured_at`, `state`?, `verified_by`?, `verified_at`?, `verification_note`? |
-| ExceptionRecord | `kind`, `description`, `refs`?, `owner`?, `state`?, `resolution`?, `resolved_by`?, `resolved_at`? |
+| ExceptionRecord | `kind`, `subject`?, `description`, `refs`?, `owner`?, `state`?, `resolution`?, `resolved_by`?, `resolved_at`? |
 | SyncConflict | `command`, `record_id`, `base_version`, `server_version`, `server_copy`, `device_copy`, `captured_by`, `captured_at`, `exception_id`, `state`?, `choice`?, `reason`? |
 <!-- end -->
 

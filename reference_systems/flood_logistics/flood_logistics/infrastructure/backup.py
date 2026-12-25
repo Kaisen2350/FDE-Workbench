@@ -58,15 +58,22 @@ def back_up(db: Database, folder: str, now: datetime) -> Dict[str, Any]:
 
 
 def restore(backup_file: str, database_path: str, now: datetime) -> Dict[str, Any]:
-    """Put a checked backup in place. The current database is set aside, never deleted. Stop the server first."""
+    """Put a checked backup in place. The current database is set aside, never deleted. Stop the server first.
+
+    Everyone has to log in again. Accounts return to what they were at the time of the backup.
+    """
+    if database_path.startswith(("postgresql://", "postgres://")):
+        raise DomainError("USE_PG_DUMP", "Con PostgreSQL use pg_restore.")
     source, target = Path(backup_file), Path(database_path)
     manifest = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
     if _sha256(source) != manifest["sha256"]:
         raise DomainError("BACKUP_DAMAGED", "La copia no coincide con su manifiesto.")
     incoming = target.with_name(target.name + ".restoring")
+    os.close(os.open(incoming, os.O_CREAT | os.O_WRONLY, 0o600))
     incoming.write_bytes(source.read_bytes())
-    os.chmod(incoming, 0o600)
     checked = _inspect(incoming)
+    with Database(str(incoming)).transaction() as tx:
+        tx.execute("DELETE FROM sessions")
     set_aside = None
     if target.exists():
         connection = sqlite3.connect(target)

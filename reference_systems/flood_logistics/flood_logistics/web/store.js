@@ -196,7 +196,16 @@
     saveSnapshot: s => cache('snapshot:' + s.me.username, { ...s, received_at: new Date().toISOString() }),
     loadSnapshot: async () => { const me = await cached('session'); return me ? cached('snapshot:' + me.username) : null; },
     session: () => cached('session'),
-    setSession: async s => { await cache('session', s ? { username: s.username, roles: s.roles } : null); say('session'); },
+    // Leaving also removes that person's copy of the data. Their queue always stays.
+    setSession: async s => {
+      const before = s ? null : await cached('session');
+      await transact(['cache'], 'readwrite', tx => {
+        const caches = tx.objectStore('cache');
+        if (s) caches.put({ name: 'session', value: { username: s.username, roles: s.roles } });
+        else { caches.delete('session'); if (before) caches.delete('snapshot:' + before.username); }
+      });
+      say('session');
+    },
     uuid, onChange: listener => { if (channel) channel.onmessage = event => listener(event.data); },
   };
 })();

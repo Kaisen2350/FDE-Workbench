@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 from flood_logistics.domain.errors import DomainError, NotFound
-from flood_logistics.domain.models import RECORD_TYPES, Record
+from flood_logistics.domain.models import RECORD_TYPES, Provenance, Record, ReliefRequest
 from flood_logistics.domain.states import check_transition
 from flood_logistics.domain.units import from_milli, to_milli
 from flood_logistics.infrastructure import audit
@@ -15,14 +15,15 @@ from flood_logistics.infrastructure.database import TABLES, Transaction
 T = TypeVar("T", bound=Record)
 PARENT_FIELDS = {"Allocation": "request_id", "InventoryLot": "source_document", "EvidenceItem": "confirmation_id",
                  "DeliveryConfirmation": "dispatch_id", "RouteCondition": "route", "ReliefRequest": "shelter_id",
-                 "SyncConflict": "record_id"}
+                 "SyncConflict": "record_id", "ExceptionRecord": "subject"}
 
 
 class Repository:
     def __init__(self, tx: Transaction, now: datetime, actor: str = "", roles: str = "", command: str = "",
-                 context: Optional[Dict[str, Any]] = None):
+                 context: Optional[Dict[str, Any]] = None, provenance: Provenance = Provenance.SYNTHETIC):
         self.tx, self.now, self.actor, self.roles, self.command = tx, now, actor, roles, command
-        self.context = context or {}
+        self.context, self.provenance = context or {}, provenance
+        self._read_only: Dict[Tuple[str, int], ReliefRequest] = {}
 
     # Reading
 
@@ -44,11 +45,21 @@ class Repository:
             sql, params = sql + " AND parent = ?", params + [parent]
         return [cls.model_validate_json(row[0]) for row in self.tx.all(sql + " ORDER BY id", params)]
 
+    def site_requests(self, shelter_id: str) -> List[ReliefRequest]:
+        """For comparing only: these objects are shared, so never change one. Keeps large imports fast."""
+        keys = self.tx.all("SELECT id, version FROM requests WHERE parent = ? ORDER BY id", (shelter_id,))
+        for key in keys:
+            if tuple(key) not in self._read_only:
+                self._read_only[tuple(key)] = self.get(ReliefRequest, key[0])
+        return [self._read_only[tuple(key)] for key in keys]
+
     # Writing
 
     def add(self, record: T, **details: Any) -> T:
         if self.find(type(record), record.id):
             raise DomainError("ALREADY_EXISTS", f"Ya existe {record.KIND} {record.id}.")
+        if "provenance" not in record.model_fields_set:
+            record.provenance = self.provenance
         record.created_by, record.created_at = self.actor, self.now
         self._write(record, "", details)
         return record

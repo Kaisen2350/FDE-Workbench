@@ -40,8 +40,7 @@ def snapshot(service: Service, actor: Actor) -> Dict[str, Any]:
             "me": {"username": actor.username, "roles": sorted(r.value for r in actor.roles)},
             "items": [_dump(x) for x in repo.list(m.ResourceItem)],
             "organizations": [_dump(x) for x in repo.list(m.CoordinationOrganization)],
-            "sites": [{**_dump(s), "current_check": s.current_check.model_dump(mode="json") if s.current_check else None,
-                       "municipal_status": s.municipal_status.value} for s in repo.list(m.Shelter)],
+            "sites": [_site(s, any(can(p) for p in ("site.check", "dispatch.authorize", "read.audit"))) for s in repo.list(m.Shelter)],
             "requests": [{**_dump(r), "overdue": is_overdue(r, now, policy),
                           "progress": {k: {n: str(v) for n, v in p.items()} for k, p in line_progress(repo, r).items()}}
                          for r in requests],
@@ -73,6 +72,15 @@ def snapshot(service: Service, actor: Actor) -> Dict[str, Any]:
             out["users"] = [{"username": u, "roles": r.split(",")} for u, r in
                             tx.all("SELECT username, roles FROM users WHERE active = 1 ORDER BY username")]
     return out
+
+
+def _site(site: m.Shelter, with_location: bool) -> Dict[str, Any]:
+    """Roles that do not need to find a site see its state but not where it is or was."""
+    checks = site.checks if with_location else [
+        c.model_copy(update={"location": m.Location(description="Reservada para su rol")}) for c in site.checks if c is site.current_check]
+    shown = site.model_copy(update={"checks": checks})
+    return {**_dump(shown), "current_check": shown.current_check.model_dump(mode="json") if shown.current_check else None,
+            "municipal_status": site.municipal_status.value}
 
 
 def _lots(repo: Repository, now: datetime) -> List[Dict[str, Any]]:

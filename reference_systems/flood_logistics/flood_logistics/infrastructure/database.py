@@ -1,8 +1,11 @@
 """One small adapter over SQLite and PostgreSQL. All SQL elsewhere runs unchanged on both."""
 
+import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Iterator, List, Sequence
+
+from flood_logistics.domain.errors import DomainError
 
 RECORD_COLUMNS = """
     id TEXT PRIMARY KEY,
@@ -52,9 +55,13 @@ class Database:
     race where two approvers reserve the same stock.
     """
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, must_exist: bool = False):
         self.url = url
         self.is_postgres = url.startswith(("postgresql://", "postgres://"))
+        if not self.is_postgres:
+            if must_exist and not os.path.exists(url):
+                raise DomainError("NO_DATABASE", f"No existe la base de datos {url}.")
+            os.close(os.open(url, os.O_CREAT | os.O_RDWR, 0o600))  # a new file is private to this account
         with self.transaction() as tx:
             for statement in SCHEMA:
                 tx.execute(statement)

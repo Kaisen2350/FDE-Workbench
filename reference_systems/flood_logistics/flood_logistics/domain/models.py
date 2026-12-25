@@ -22,6 +22,20 @@ def _text(value: str) -> str:
         raise ValueError(error.message)
 
 
+def _required_text(value: str) -> str:
+    value = _text(value)
+    if not value:
+        raise ValueError("Falta completar este dato.")
+    return value
+
+
+def _exact(value: Decimal) -> Decimal:
+    # Longer numbers would be rounded silently by decimal arithmetic.
+    if len(value.as_tuple().digits) > 25 or value.as_tuple().exponent < -9:  # type: ignore[operator]
+        raise ValueError("La cantidad tiene demasiados decimales.")
+    return value
+
+
 def _unit(value: str) -> str:
     try:
         get_unit(value)
@@ -30,13 +44,14 @@ def _unit(value: str) -> str:
     return value
 
 
-Text = Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_text)]
 OptionalText = Annotated[str, Field(max_length=500), AfterValidator(_text)]
 Ref = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9ÁÉÍÓÚÑáéíóúñ._:/-]+$"), AfterValidator(_text)]
 Id = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._:-]+$")]
+NewId = Annotated[Id, AfterValidator(_text)]  # typed by a person, unlike the IDs the system makes
+Text = Annotated[str, Field(max_length=500), AfterValidator(_required_text)]
 UnitCode = Annotated[str, AfterValidator(_unit)]
-Amount = Annotated[Decimal, Field(gt=0, le=MAX_AMOUNT)]
-AmountOrZero = Annotated[Decimal, Field(ge=0, le=MAX_AMOUNT)]
+Amount = Annotated[Decimal, Field(gt=0, le=MAX_AMOUNT), AfterValidator(_exact)]
+AmountOrZero = Annotated[Decimal, Field(ge=0, le=MAX_AMOUNT), AfterValidator(_exact)]
 
 
 class Provenance(str, Enum):
@@ -261,6 +276,7 @@ class ReliefRequest(Record):
     state: str = "RECEIVED"
     possible_duplicate_of: Optional[Id] = None
     duplicate_of: Optional[Id] = None
+    not_duplicates: List[Id] = Field(default_factory=list, description="Requests a person already compared with this one")
     verification: Optional[RequestVerification] = None
     close_reason: str = ""
 
@@ -358,6 +374,7 @@ class DeliveryConfirmation(Record):
 class ExceptionRecord(Record):
     KIND: ClassVar[str] = "ExceptionRecord"
     kind: ExceptionKind
+    subject: str = Field("", description="ID of the record to fix")
     description: str
     refs: Dict[str, str] = Field(default_factory=dict)
     owner: str = ""

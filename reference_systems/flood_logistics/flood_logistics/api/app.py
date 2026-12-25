@@ -1,10 +1,13 @@
 """HTTP layer: authentication, transport and error mapping. No business rules live here."""
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -30,7 +33,7 @@ ASSETS = {"app.js": "text/javascript", "store.js": "text/javascript", "sw.js": "
 
 
 class Login(BaseModel):
-    username: str = Field(max_length=80)
+    username: str = Field(max_length=80, pattern=r"^[\w-]+$")
     password: str = Field(max_length=200)
 
 
@@ -59,6 +62,10 @@ def create_app(service: Service, secure_cookie: bool = True) -> FastAPI:
     @app.exception_handler(DomainError)
     def refused(_: Request, error: DomainError) -> JSONResponse:
         return JSONResponse({"code": error.code, "message": error.message}, STATUS.get(error.code, 409))
+
+    @app.exception_handler(RequestValidationError)
+    def malformed(_: Request, __: RequestValidationError) -> JSONResponse:
+        return JSONResponse({"code": "INVALID_DATA", "message": "La solicitud no tiene el formato esperado."}, 422)
 
     def current(request: Request) -> Actor:
         actor = users.actor_for(service.db, service.clock(), request.cookies.get(COOKIE))
@@ -102,6 +109,8 @@ def create_app(service: Service, secure_cookie: bool = True) -> FastAPI:
 
     @app.get("/api/history/{record_id}")
     def history(record_id: str, actor: Actor = Depends(current)) -> List[Dict[str, Any]]:
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", record_id):
+            raise DomainError("NOT_FOUND", "No hay historial para ese registro.")
         return queries.history(service, actor, record_id)
 
     @app.get("/api/report")
@@ -127,7 +136,7 @@ def create_app(service: Service, secure_cookie: bool = True) -> FastAPI:
             text = (await request.body()).decode("utf-8")
         except UnicodeDecodeError:
             raise DomainError("WRONG_ENCODING", "Guarde el archivo como CSV UTF-8.")
-        return csv_io.import_csv(service, actor, kind, text, commit)
+        return await run_in_threadpool(csv_io.import_csv, service, actor, kind, text, commit)
 
     @app.get("/")
     def index() -> Response:

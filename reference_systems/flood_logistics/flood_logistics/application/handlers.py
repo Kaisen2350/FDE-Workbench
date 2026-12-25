@@ -10,6 +10,7 @@ from flood_logistics.application import commands as c
 from flood_logistics.domain import models as m
 from flood_logistics.domain import policies
 from flood_logistics.domain.errors import DomainError
+from flood_logistics.domain.roles import allowed
 from flood_logistics.domain.units import check_precision, to_base
 from flood_logistics.infrastructure.repository import Repository
 
@@ -47,31 +48,28 @@ def done(record: m.Record, **extra: Any) -> Dict[str, Any]:
     return {"id": record.id, "version": record.version, "state": getattr(record, "state", ""), **extra}
 
 
-def _field_only(ctx: Context) -> bool:
-    return {r.value for r in ctx.actor.roles} == {"FIELD"}
-
-
 def _own_dispatch(ctx: Context, dispatch: m.Dispatch) -> None:
-    if _field_only(ctx) and dispatch.operator != ctx.user:
+    if not allowed(ctx.actor.roles, "read.dispatches") and dispatch.operator != ctx.user:
         raise DomainError("NOT_YOUR_DISPATCH", "Este despacho está a cargo de otra persona.")
 
 
 # Exceptions
 
 def open_exception(repo: Repository, kind: str, description: str, refs: Dict[str, str], owner: str = "") -> m.ExceptionRecord:
-    for existing in repo.list(m.ExceptionRecord, state="OPEN"):
+    subject = next(iter(refs.values()), "")
+    for existing in repo.list(m.ExceptionRecord, state="OPEN", parent=subject):
         if existing.kind.value == kind and existing.refs == refs:
             return existing
-    return repo.add(m.ExceptionRecord(id=new_id("EXC"), kind=kind, description=description, refs=refs, owner=owner))
+    return repo.add(m.ExceptionRecord(id=new_id("EXC"), kind=kind, subject=subject, description=description, refs=refs, owner=owner))
 
 
-def open_exceptions(repo: Repository, kind: str, **refs: str) -> List[m.ExceptionRecord]:
-    return [e for e in repo.list(m.ExceptionRecord, state="OPEN")
-            if e.kind.value == kind and all(e.refs.get(k) == v for k, v in refs.items())]
+def open_exceptions(repo: Repository, kind: str, subject: str) -> List[m.ExceptionRecord]:
+    """`subject` is the first reference given to open_exception: the record that needs fixing."""
+    return [e for e in repo.list(m.ExceptionRecord, state="OPEN", parent=subject) if e.kind.value == kind]
 
 
-def close_exceptions(ctx: Context, kind: str, resolution: str, **refs: str) -> None:
-    for record in open_exceptions(ctx.repo, kind, **refs):
+def close_exceptions(ctx: Context, kind: str, resolution: str, subject: str) -> None:
+    for record in open_exceptions(ctx.repo, kind, subject):
         record.resolution, record.resolved_by, record.resolved_at = resolution, ctx.user, ctx.now
         ctx.repo.update(record, "RESOLVED")
 
@@ -107,7 +105,7 @@ def _known_user(repo: Repository, username: str) -> str:
 
 
 def _flag_duplicate(ctx: Context, request: m.ReliefRequest) -> None:
-    match = policies.find_duplicate(request, ctx.repo.list(m.ReliefRequest, parent=request.shelter_id), ctx.policy)
+    match = policies.find_duplicate(request, ctx.repo.site_requests(request.shelter_id), ctx.policy)
     request.possible_duplicate_of = match.id if match else None
     if match:
         same = policies.same_quantities(request, match)
@@ -137,7 +135,7 @@ def _editable(request: m.ReliefRequest) -> dict:
 
 def update_request(ctx: Context, data: c.UpdateRequest) -> Dict[str, Any]:
     request = ctx.repo.get(m.ReliefRequest, data.request_id)
-    if _field_only(ctx) and request.created_by != ctx.user:
+    if not allowed(ctx.actor.roles, "read.requests") and request.created_by != ctx.user:
         raise DomainError("NOT_YOUR_REQUEST", "Este pedido lo registró otra persona.")
     if ctx.op.base_version is None:
         raise DomainError("BASE_VERSION_REQUIRED", "Falta la versión sobre la que se hizo el cambio.")
@@ -156,9 +154,9 @@ def update_request(ctx: Context, data: c.UpdateRequest) -> Dict[str, Any]:
 
 
 def _apply_request_change(ctx: Context, before: m.ReliefRequest, changed: m.ReliefRequest) -> None:
-    # A duplicate already decided by a person is not raised again.
-    if before.possible_duplicate_of is None and not before.verification:
-        _flag_duplicate(ctx, changed)
+    for kind in ("POSSIBLE_DUPLICATE", "CONFLICTING_QUANTITY"):
+        close_exceptions(ctx, kind, "El pedido cambió y se comparó de nuevo.", changed.id)
+    _flag_duplicate(ctx, changed)
     ctx.repo.update(changed, before=_editable(before), after=_editable(changed))
 
 
@@ -167,30 +165,35 @@ def decide_duplicate(ctx: Context, data: c.DecideDuplicate) -> Dict[str, Any]:
     if not request.possible_duplicate_of:
         raise DomainError("NO_DUPLICATE_FLAG", "Este pedido no está marcado como posible duplicado.")
     for kind in ("POSSIBLE_DUPLICATE", "CONFLICTING_QUANTITY"):
-        close_exceptions(ctx, kind, data.reason, request_id=request.id)
+        close_exceptions(ctx, kind, data.reason, request.id)
     if data.is_duplicate:
         request.duplicate_of, request.close_reason = request.possible_duplicate_of, data.reason
         ctx.repo.update(request, "DUPLICATE", reason=data.reason)
     else:
+        request.not_duplicates.append(request.possible_duplicate_of)
+        request.possible_duplicate_of = None
+        # There may be a second look-alike behind the one just decided.
+        _flag_duplicate(ctx, request)
         ctx.repo.update(request, decision="NOT_A_DUPLICATE", reason=data.reason)
     return done(request)
 
 
 def _blocking(repo: Repository, request: m.ReliefRequest) -> None:
-    if open_exceptions(repo, "SYNC_CONFLICT", record_id=request.id):
+    if open_exceptions(repo, "SYNC_CONFLICT", request.id):
         raise DomainError("OPEN_CONFLICT", "Primero hay que decidir entre las dos versiones de este pedido.")
-    if open_exceptions(repo, "POSSIBLE_DUPLICATE", request_id=request.id) \
-            or open_exceptions(repo, "CONFLICTING_QUANTITY", request_id=request.id):
+    if open_exceptions(repo, "POSSIBLE_DUPLICATE", request.id) \
+            or open_exceptions(repo, "CONFLICTING_QUANTITY", request.id):
         raise DomainError("DUPLICATE_UNDECIDED", "Primero hay que decidir si este pedido es un duplicado.")
 
 
 def verify_request(ctx: Context, data: c.VerifyRequest) -> Dict[str, Any]:
     request = ctx.repo.get(m.ReliefRequest, data.request_id)
+    ctx.other_person(request.created_by, "verificar este pedido")
     _blocking(ctx.repo, request)
     if not (data.source_checked and data.location_checked and data.quantity_checked and data.urgency_checked):
         raise DomainError("INCOMPLETE_VERIFICATION", "Hay que verificar origen, ubicación, cantidad y urgencia.")
     verified = {line.line_id: line.verified_base for line in data.lines}
-    if set(verified) != {line.line_id for line in request.lines}:
+    if sorted(line.line_id for line in data.lines) != sorted(line.line_id for line in request.lines):
         raise DomainError("INCOMPLETE_VERIFICATION", "Falta la cantidad verificada de algún artículo.")
     if not any(verified.values()):
         raise DomainError("INCOMPLETE_VERIFICATION", "Ninguna cantidad fue verificada. Rechace el pedido.")
@@ -276,7 +279,7 @@ def check_site(ctx: Context, data: c.CheckSite) -> Dict[str, Any]:
         open_exception(ctx.repo, "CONFLICTING_SITE_CHECK", message, {"shelter_id": site.id})
         return done(site, outcome="CONFLICT", message=message)
     if site.current_check is check:
-        close_exceptions(ctx, "CONFLICTING_SITE_CHECK", f"Verificación nueva {check.id}", shelter_id=site.id)
+        close_exceptions(ctx, "CONFLICTING_SITE_CHECK", f"Verificación nueva {check.id}", site.id)
     return done(site)
 
 
@@ -287,7 +290,7 @@ def set_authorization(ctx: Context, data: c.SetAuthorization) -> Dict[str, Any]:
         status=data.status, source=data.source, verified_at=ctx.now, verified_by=ctx.user))
     ctx.repo.update(site, before=before, after=data.status)
     if data.status == m.MunicipalStatus.ENABLED:
-        close_exceptions(ctx, "SITE_NOT_ENABLED", "La municipalidad habilitó el sitio.", shelter_id=site.id)
+        close_exceptions(ctx, "SITE_NOT_ENABLED", "La municipalidad habilitó el sitio.", site.id)
     return done(site)
 
 
@@ -302,7 +305,7 @@ def report_route(ctx: Context, data: c.ReportRoute) -> Dict[str, Any]:
         open_exception(ctx.repo, "CONFLICTING_ROUTE", f"Hay informes recientes que no coinciden sobre {data.route}.",
                        {"route": data.route})
     else:
-        close_exceptions(ctx, "CONFLICTING_ROUTE", "Los informes recientes coinciden.", route=data.route)
+        close_exceptions(ctx, "CONFLICTING_ROUTE", "Los informes recientes coinciden.", data.route)
     return done(report, assessment=assessment)
 
 
@@ -425,6 +428,9 @@ def set_vehicle_status(ctx: Context, data: c.SetState) -> Dict[str, Any]:
     vehicle = ctx.repo.get(m.Vehicle, data.id)
     if data.state not in ("AVAILABLE", "OUT_OF_SERVICE") or vehicle.state == "ASSIGNED" and data.state == "AVAILABLE":
         raise DomainError("INVALID_TRANSITION", "Un vehículo asignado se libera al terminar o cancelar su despacho.")
+    if data.state == "AVAILABLE" and any(d.vehicle_id == vehicle.id for state in ("PLANNED", "AUTHORIZED", "IN_TRANSIT")
+                                         for d in ctx.repo.list(m.Dispatch, state=state)):
+        raise DomainError("VEHICLE_IN_USE", "El vehículo sigue en un despacho. Termine o cancele ese despacho primero.")
     return done(ctx.repo.update(vehicle, data.state, reason=data.reason))
 
 
@@ -462,7 +468,7 @@ def plan_dispatch(ctx: Context, data: c.PlanDispatch) -> Dict[str, Any]:
 
 def _check_ready(ctx: Context, dispatch: m.Dispatch) -> m.Shelter:
     site = ctx.repo.get(m.Shelter, dispatch.shelter_id)
-    if open_exceptions(ctx.repo, "CONFLICTING_SITE_CHECK", shelter_id=site.id):
+    if open_exceptions(ctx.repo, "CONFLICTING_SITE_CHECK", site.id):
         raise DomainError("SITE_CHECK_CONFLICT", "Hay verificaciones del sitio que no coinciden. Haga una nueva.")
     policies.check_site_ready(site, ctx.now, ctx.policy)
     vehicle = ctx.repo.get(m.Vehicle, dispatch.vehicle_id)
@@ -581,13 +587,14 @@ def report_delivery(ctx: Context, data: c.ReportDelivery) -> Dict[str, Any]:
     ctx.repo.add(confirmation)
     for evidence in data.evidence:
         _add_evidence(ctx, confirmation, evidence)
-    if not data.evidence:
+    corroborating = confirmation.state == "CORROBORATING"
+    if not data.evidence and not corroborating:
         open_exception(ctx.repo, "MISSING_EVIDENCE", f"La entrega {confirmation.id} no tiene evidencia.",
-                       {"dispatch_id": dispatch.id, "confirmation_id": confirmation.id}, ctx.user)
+                       {"confirmation_id": confirmation.id, "dispatch_id": dispatch.id}, ctx.user)
     sent = {a: ctx.repo.get(m.Allocation, a).base_amount for a in dispatch.allocation_ids}
-    if any(received[a] > sent[a] for a in sent):
+    if any(received[a] > sent[a] for a in sent) and not corroborating:
         open_exception(ctx.repo, "QUANTITY_MISMATCH", f"En {dispatch.id} se informó más de lo despachado.",
-                       {"dispatch_id": dispatch.id, "confirmation_id": confirmation.id})
+                       {"confirmation_id": confirmation.id, "dispatch_id": dispatch.id})
     if differing:
         for other in earlier:
             if other.state == "REPORTED":
@@ -605,8 +612,9 @@ def report_delivery(ctx: Context, data: c.ReportDelivery) -> Dict[str, Any]:
 
 def add_evidence(ctx: Context, data: c.AddEvidence) -> Dict[str, Any]:
     confirmation = ctx.repo.get(m.DeliveryConfirmation, data.confirmation_id)
+    _own_dispatch(ctx, ctx.repo.get(m.Dispatch, confirmation.dispatch_id))
     _add_evidence(ctx, confirmation, data)
-    close_exceptions(ctx, "MISSING_EVIDENCE", f"Evidencia {data.reference}", confirmation_id=confirmation.id)
+    close_exceptions(ctx, "MISSING_EVIDENCE", f"Evidencia {data.reference}", confirmation.id)
     return done(confirmation)
 
 
@@ -616,10 +624,10 @@ def choose_delivery(ctx: Context, data: c.ChooseDelivery) -> Dict[str, Any]:
     ctx.repo.update(chosen, "REPORTED", reason=data.reason)
     for other in ctx.repo.list(m.DeliveryConfirmation, state="DISPUTED", parent=dispatch.id):
         ctx.repo.update(other, "SUPERSEDED", chosen=chosen.id, reason=data.reason)
-        close_exceptions(ctx, "MISSING_EVIDENCE", "Se eligió otro informe.", confirmation_id=other.id)
-        close_exceptions(ctx, "QUANTITY_MISMATCH", "Se eligió otro informe.", confirmation_id=other.id)
+        close_exceptions(ctx, "MISSING_EVIDENCE", "Se eligió otro informe.", other.id)
+        close_exceptions(ctx, "QUANTITY_MISMATCH", "Se eligió otro informe.", other.id)
     ctx.repo.update(dispatch, "DELIVERY_REPORTED", chosen=chosen.id)
-    close_exceptions(ctx, "DELIVERY_CONFLICT", data.reason, dispatch_id=dispatch.id)
+    close_exceptions(ctx, "DELIVERY_CONFLICT", data.reason, dispatch.id)
     return done(chosen)
 
 
@@ -649,7 +657,7 @@ def verify_delivery(ctx: Context, data: c.VerifyDelivery) -> Dict[str, Any]:
         short = short or not complete
         ctx.repo.update(allocation, "SETTLED" if complete else None, delivered=str(allocation.delivered))
     ctx.repo.update(dispatch, "DELIVERED_WITH_DISCREPANCY" if short else "DELIVERED")
-    close_exceptions(ctx, "QUANTITY_MISMATCH", "Cantidad verificada.", confirmation_id=confirmation.id)
+    close_exceptions(ctx, "QUANTITY_MISMATCH", "Cantidad verificada.", confirmation.id)
     if short:
         open_exception(ctx.repo, "PARTIAL_DELIVERY", f"El despacho {dispatch.id} llegó incompleto. Falta rendir la diferencia.",
                        {"dispatch_id": dispatch.id})
@@ -684,7 +692,7 @@ def account_goods(ctx: Context, data: c.AccountGoods) -> Dict[str, Any]:
             ctx.repo.move_stock(allocation.lot_id, "RETURN", allocation.id, on_hand=returned)
     if all(ctx.repo.get(m.Allocation, a).state == "SETTLED" for a in dispatch.allocation_ids):
         for kind in ("DISPATCH_FAILED", "PARTIAL_DELIVERY"):
-            close_exceptions(ctx, kind, data.reason, dispatch_id=dispatch.id)
+            close_exceptions(ctx, kind, data.reason, dispatch.id)
     return done(dispatch)
 
 

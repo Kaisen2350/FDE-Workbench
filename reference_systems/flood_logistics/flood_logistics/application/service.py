@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional
 from pydantic import ValidationError
 
 from flood_logistics.application import handlers
-from flood_logistics.application.commands import OFFLINE, PAYLOADS, Operation
+from flood_logistics.application.commands import OFFLINE, PAYLOADS, SUBJECTS, Operation
 from flood_logistics.domain.errors import DomainError, NotAuthorized
 from flood_logistics.domain.models import Provenance
 from flood_logistics.domain.policies import Policy
@@ -29,15 +29,28 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+PROBLEMS = {"missing": "falta este dato", "extra_forbidden": "dato no permitido", "enum": "opción no válida",
+            "greater_than": "debe ser mayor que cero", "greater_than_equal": "no puede ser negativo",
+            "string_too_long": "es demasiado largo", "too_long": "tiene demasiados elementos",
+            "string_pattern_mismatch": "tiene caracteres no permitidos"}
+
+
 def readable(error: ValidationError) -> str:
-    # The offending value is left out on purpose: it may be personal data.
-    return "; ".join(f"{'.'.join(map(str, e['loc'])) or 'datos'}: {e['msg'].removeprefix('Value error, ')}"
-                     for e in error.errors(include_input=False, include_url=False)[:3])
+    # The offending value is left out on purpose: it may be personal data. So is an unknown field's name.
+    return "; ".join(
+        f"{'.'.join(map(str, e['loc'])) or 'datos'}: "
+        + (e["msg"].removeprefix("Value error, ") if e["type"] == "value_error" else PROBLEMS.get(e["type"], "valor no válido"))
+        if e["type"] != "extra_forbidden" else PROBLEMS["extra_forbidden"]
+        for e in error.errors(include_input=False, include_url=False)[:3])
 
 
 class Service:
     def __init__(self, db: Database, policy: Optional[Policy] = None, clock: Callable[[], datetime] = utc_now):
         self.db, self.policy, self.clock = db, policy or Policy(), clock
+
+    @property
+    def default_provenance(self) -> Provenance:
+        return Provenance.SYNTHETIC if self.policy.synthetic_only else Provenance.CUSTOMER_PROVIDED
 
     def run(self, actor: Actor, command: str, payload: Dict[str, Any], **meta: Any) -> Dict[str, Any]:
         """Run one command with the caller online. Raises DomainError on refusal."""
@@ -48,7 +61,7 @@ class Service:
         now = self.clock()
         roles = ",".join(sorted(r.value for r in actor.roles))
         # A device clock can be wrong. Never let it place an observation in the future.
-        captured_at = min(op.captured_at.astimezone(timezone.utc), now) if op.captured_at else now
+        captured_at = min(op.captured_at, now) if op.captured_at else now
         context: Dict[str, Any] = {"op_id": op.op_id}
         if op.captured_at:
             context.update(captured_at=captured_at.isoformat(), device_id=op.device_id)
@@ -63,7 +76,7 @@ class Service:
             if not allowed(actor.roles, op.command):
                 raise NotAuthorized()
             with self.db.transaction() as tx:
-                repo = Repository(tx, now, actor.username, roles, op.command, context)
+                repo = Repository(tx, now, actor.username, roles, op.command, context, self.default_provenance)
                 earlier = repo.processed(op.op_id)
                 if earlier:
                     if earlier[0] != fingerprint or earlier[1] != actor.username:
@@ -73,6 +86,10 @@ class Service:
                     data = PAYLOADS[op.command].model_validate(op.payload)
                     if self.policy.synthetic_only and hasattr(data, "provenance"):
                         data.provenance = Provenance.SYNTHETIC
+                    if op.base_version is not None and op.command in SUBJECTS:
+                        kind, field = SUBJECTS[op.command]
+                        if repo.get(kind, getattr(data, field)).version != op.base_version:
+                            raise DomainError("STALE_VERSION", "Otra persona cambió este registro. Revíselo antes de seguir.")
                     result = handlers.HANDLERS[op.command](
                         handlers.Context(repo, actor, self.policy, now, captured_at, op), data)
                 except ValidationError as error:
@@ -88,7 +105,7 @@ class Service:
                         context: Dict[str, Any]) -> None:
         # Its own transaction: the refused change has already been rolled back.
         with self.db.transaction() as tx:
-            repo = Repository(tx, now, actor.username, roles, op.command[:60], context)
+            repo = Repository(tx, now, actor.username, roles, op.command if op.command in PAYLOADS else "unknown", context)
             repo.log("REFUSED", details={"code": error.code, **error.refs})
             if error.exception_kind:
                 handlers.open_exception(repo, error.exception_kind, error.message, error.refs)
@@ -97,9 +114,11 @@ class Service:
         """Apply a device's queue in order. One bad operation never blocks the others."""
         results = []
         for raw in operations:
-            op_id = str(raw.get("op_id", ""))[:64]
+            op_id = str(raw.get("op_id", ""))[:64].encode("utf-8", "replace").decode()
             try:
                 op = Operation.model_validate(raw)
+                if not op.captured_by or not op.captured_at:
+                    raise DomainError("INVALID_DATA", "Falta quién lo cargó y cuándo.")
                 if op.command in PAYLOADS and op.command not in OFFLINE:
                     raise DomainError("ONLINE_ONLY", "Esta acción necesita conexión.")
                 results.append({"op_id": op_id, **self.execute(actor, op)})

@@ -37,3 +37,8 @@ Thumbs.db
 *.log
 *.sqlite3-*
 *.partial
+*.before-*
+*.restoring
+*.dump
+flood-*.json
+informe-*.zip

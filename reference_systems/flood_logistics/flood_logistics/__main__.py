@@ -50,7 +50,8 @@ def main() -> int:
         if args.command == "restore":
             print(json.dumps(backup.restore(args.file, args.database, utc_now()), indent=2))
             return 0
-        db = Database(args.database)
+        # A mistyped path must not pass for an empty but healthy database.
+        db = Database(args.database, must_exist=args.command in ("backup", "verify-audit", "user-deactivate"))
         if args.command == "seed-demo":
             from flood_logistics.synthetic import USERS, seed_demo
             password = secrets.token_urlsafe(9)
