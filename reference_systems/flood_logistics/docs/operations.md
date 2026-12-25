@@ -24,7 +24,7 @@ Put the settings in `/srv/flood/settings`, readable only by `flood`:
 FLOOD_DATABASE=/srv/flood/data/flood.sqlite3
 ```
 
-**Always give the full path of the database.** If the path is wrong, the program creates a new empty database there without a warning. `verify-audit` then reports `"valid": true` with `"entries": 0`, and `backup` saves an empty copy.
+**Always give the full path of the database.** If the path is wrong, `serve`, `user-save` and `seed-demo` create a new empty database there without a warning. `backup`, `verify-audit` and `user-deactivate` stop with an error instead.
 
 To start the server with the computer, create `/etc/systemd/system/flood.service`. The file's syntax was checked, but the service was **not tested**.
 
@@ -45,7 +45,7 @@ UMask=0077
 WantedBy=multi-user.target
 ```
 
-`UMask=0077` keeps other accounts on the server from reading the database. Then run `sudo systemctl enable --now flood`.
+The program creates the database readable only by its own account. `UMask=0077` does the same for every other file. Then run `sudo systemctl enable --now flood`.
 
 For the other commands in this document, open a session as that account:
 
@@ -80,8 +80,8 @@ The application locks an account after five wrong passwords, but does not limit 
 | `FLOOD_DATABASE` | `flood.sqlite3` in the current folder | SQLite path, or a `postgresql://` address. The `--database` option, written before the command, replaces it |
 | `FLOOD_SITE_CHECK_HOURS` | `12` | How long a site check is valid for dispatch |
 | `FLOOD_ROUTE_REPORT_HOURS` | `6` | How long a route report counts as recent |
-| `FLOOD_REQUIRE_TWO_PEOPLE` | `yes` | `no` lets one person propose and authorize, or report and verify. Leave it at `yes` |
-| `FLOOD_REAL_DATA_LEGALLY_REVIEWED` | `no` | While it is not `yes`, new records are labelled synthetic. It only controls the label. It does not stop anyone from entering real data |
+| `FLOOD_REQUIRE_TWO_PEOPLE` | `yes` | `no` lets one person do both halves of any step that needs two. Leave it at `yes` |
+| `FLOOD_REAL_DATA_LEGALLY_REVIEWED` | `no` | While it is not `yes`, every new record is labelled synthetic, whatever its form says. With `yes`, the default label is customer data. It only controls the label. It does not stop anyone from entering real data |
 | `FLOOD_INSECURE_COOKIE` | `no` | `yes` sends the session cookie without HTTPS. `--local-demo` sets it. Never use it on a real server |
 
 `serve` also accepts `--host` and `--port`. The hours are assumptions that an operator should decide. Restart the server after a change.
@@ -111,6 +111,7 @@ The program refuses to combine `ADMIN` with another role. It allows every other 
 - `COORDINATOR` with `APPROVER`. The program stops people from approving their own proposal, but two such people can approve each other's by habit.
 - `FIELD` with `VERIFIER`, for the same reason with deliveries.
 - `WAREHOUSE` with `FIELD`, `VERIFIER` or `APPROVER`. One person would handle the goods and also confirm where they went.
+- `INTAKE` with `VERIFIER`. Nobody can verify a request they registered, but two such people can verify each other's.
 - `AUDITOR` with any other role.
 
 Give each person one account. One person with two accounts defeats every two-person rule. Whoever can run commands on the server can create any account, so the auditor should be someone else.
@@ -158,12 +159,7 @@ For a real restore:
 
 1. Stop the server: `sudo systemctl stop flood`.
 2. Run the same `restore` command without `--database`. The replaced database is kept beside the new one, with `.before-` and the date in its name.
-3. End all sessions, because the backup may contain old ones that still work:
-
-   ```sh
-   python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('DELETE FROM sessions'); c.commit()" "$FLOOD_DATABASE"
-   ```
-
+3. The restore ends all sessions, so everyone has to log in again.
 4. Run `verify-audit`. Then repeat every account change made since the backup. Deactivated people are active again, and old passwords work again.
 5. Start the server. Ask everyone what they entered after the time of the backup, and compare it with their phones. Phones do not send again what they already show as sent.
 
@@ -207,13 +203,13 @@ This check alone is not enough. Someone who controls the database can rewrite th
 
 The first number must equal the earlier `entries`. `None`, or no rows, means that the history before that date was replaced. The auditor can do the same without access to the server by searching for the hash in `audit_log.jsonl` inside a newly downloaded report.
 
-If a check fails, stop the server, keep a copy of the database as it is, and compare it with the backups before changing anything. Account and role changes made directly in the database are not detected, so review the list of users as well.
+If a check fails, stop the server, keep a copy of the database as it is, and compare it with the backups before changing anything. The check also fails when an account or role was changed directly in the database.
 
 ## When a phone is lost
 
 1. Run `user-save` for that person with the **same username**, the same roles and a new password. This ends their sessions at once. Use `user-deactivate` instead if the person will not continue.
 2. Ask what they had entered but not sent. Those entries exist only on the lost phone. Enter them again from paper or memory.
-3. Assume that whoever has the phone can read the last data it received: every site's location, and the requests, dispatches and routes that person could see. Warn the coordinator, who decides whether to change routes or times.
+3. Assume that whoever has the phone can read the last data it received: the location of sites, and the requests, dispatches and routes that person could see. Warn the coordinator, who decides whether to change routes or times.
 4. Write down what happened and when. If personal data may be involved, ask the lawyer.
 
 If the phone is found, the same username can log in with the new password and send what was waiting. The server refuses entries sent under a different username.

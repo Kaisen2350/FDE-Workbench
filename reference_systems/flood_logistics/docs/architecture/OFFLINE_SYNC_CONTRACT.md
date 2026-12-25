@@ -7,7 +7,7 @@ Offline is the normal path, not a fallback. Losing a request or a delivery confi
 1. **Save first.** An offline-capable command is written to IndexedDB, and the write has completed, before the screen says "saved" and before any network call. This holds with a connection too.
 2. **One path.** The commands `request.create`, `request.update`, `site.check`, `route.report` and `delivery.report` always go through the queue and `POST /api/sync`. All others use `POST /api/commands` and need a connection.
 3. **Nothing disappears by itself.** An operation leaves the "to resolve" list only when the server answered `APPLIED`, or when a person dismisses it. Applied operations stay visible for 7 days as sent.
-4. **Logging out or an expired session never deletes the queue.** Operations wait for the user who captured them.
+4. **Logging out or an expired session never deletes the queue.** Operations wait for the user who captured them. Logging out does delete that person's snapshot.
 5. If the device cannot store the operation, it says so plainly and keeps the form filled in.
 
 ## Operation
@@ -17,8 +17,8 @@ Offline is the normal path, not a fallback. Losing a request or a delivery confi
 | `op_id` | UUID made on the device. The key for sending safely twice |
 | `command`, `payload` | As in `API_CONTRACTS.md` |
 | `base_version` | `version` of the record on screen when the person started. Required for `request.update`; send it for `site.check` and `delivery.report` |
-| `captured_at` | Device time with time zone |
-| `captured_by` | Username. The server refuses another user's operation with `WRONG_USER` |
+| `captured_at` | Device time with time zone. Required |
+| `captured_by` | Username. Required. The server refuses another user's operation with `WRONG_USER` |
 | `device_id` | Random ID created once per installation |
 
 A new request's ID is known before sending: `PED-` plus the first 12 hexadecimal characters of `op_id`, without dashes, in capitals.

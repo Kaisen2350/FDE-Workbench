@@ -14,7 +14,7 @@ Errors are `{"code", "message"}`. `code` is stable. `message` is Spanish text fo
 | `GET /api/report.zip` | Report, CSV files and the full audit log (auditor) |
 | `GET /api/history/{record_id}` | Audit entries of one record (coordinator, auditor) |
 | `GET /api/template/{lots or requests}.csv` | Empty import file |
-| `POST /api/import/{lots or requests}?commit=true` | Body is the CSV text. Without `commit`, only checks it. Returns `{rows, errors: [{row, message}], imported, ready}` |
+| `POST /api/import/{lots or requests}?commit=true` | Body is the CSV text. At most 1,000 rows. Without `commit`, only checks it. Returns `{rows, errors: [{row, message}], imported, ready}` |
 | `GET /api/health` | `{ok: true}` |
 
 Status codes: 401 not logged in, 403 not allowed, 404 not found, 409 refused by a rule, 413 too large, 422 invalid data.
@@ -26,6 +26,8 @@ Status codes: 401 not logged in, 403 not allowed, 404 not found, 409 refused by 
 ```
 
 Success: `{"outcome": "APPLIED", "id", "version", "state", …}`. Sending the same `op_id` again returns the first answer with `"repeated": true`.
+
+`base_version` is the `version` of the record on the person's screen. Send it with `request.verify`, `request.reject`, `request.decide_duplicate`, `request.close_unmet`, `allocation.authorize`, `dispatch.authorize`, `dispatch.depart` and `delivery.verify`. When the record has changed since, the server refuses with `STALE_VERSION`, so nobody approves something they did not see. `null` skips this check.
 
 <!-- generated: commands -->
 | Command | Roles | Offline | Payload |
@@ -75,7 +77,7 @@ Values: `urgency` CRITICAL, HIGH, NORMAL. `channel` PHONE, MESSAGE, LIST, IN_PER
 
 Records have the fields in `DOMAIN_CONTRACTS.md`, plus:
 
-- `sites[]`: `current_check` (or null) and `municipal_status`.
+- `sites[]`: `current_check` (or null) and `municipal_status`. For `INTAKE`, `WAREHOUSE` and `ADMIN`, only the current check is sent, and its location reads "Reservada para su rol".
 - `requests[]`: `overdue`, and `progress` by `line_id`: `{need, proposed, authorized, in_transit, delivered, uncovered, undelivered}`.
 - `lots[]`: `on_hand`, `reserved`, `free`, and `problem` (Spanish text, or null).
 - `routes[]`: `{route, assessment, reports[]}`.

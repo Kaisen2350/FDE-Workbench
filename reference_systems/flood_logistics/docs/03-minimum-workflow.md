@@ -5,7 +5,7 @@ One organization, one or more warehouses, requests made for sites rather than fo
 | Step | Who | Works offline | What the system insists on |
 |---|---|---|---|
 | 1. Register request | Intake | **Yes** | Site, item, quantity, unit, urgency, source and an accountable owner |
-| 2. Verify | Verifier | No | Source, location, quantity and urgency each checked. A possible duplicate must be decided first |
+| 2. Verify | Verifier, not the person who registered it | No | Source, location, quantity and urgency each checked. A possible duplicate must be decided first |
 | 3. Check stock | Anyone with access | Last synced copy | Expired, quarantined and reserved stock is not offered |
 | 4. Propose allocation | Coordinator | No | Never more than the verified need or the free stock |
 | 5. Authorize allocation | Approver, not the proposer | No | Stock is reserved only at this point |

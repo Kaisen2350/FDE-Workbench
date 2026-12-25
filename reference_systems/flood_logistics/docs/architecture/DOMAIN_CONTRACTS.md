@@ -10,7 +10,7 @@ Source of truth: `flood_logistics/domain/models.py`. The tables here are generat
 
 - Common fields: `id`, `version`, `provenance`, `created_by`, `created_at`. `version` rises by one on each change.
 - Unknown fields are refused, so personal data cannot arrive under a new field name.
-- Free text is refused when it contains an ID number, a mobile phone or an e-mail address. **A person's name cannot be detected**, so screens must tell the operator not to write one.
+- Free text is refused when it contains an ID number, a mobile phone or an e-mail address, and so are record codes that contain one. **A person's name cannot be detected**, so screens must tell the operator not to write one.
 - Quantities are decimals sent as **strings**, exact to one thousandth. `base_amount` and every stock or progress figure are in the item's `base_unit`.
 - Times are UTC in ISO 8601. Screens show Paraguay time (UTC−3).
 - `created_by`, `owner`, `operator` and similar fields hold staff usernames. Recipients appear only as a role and an anonymous reference.

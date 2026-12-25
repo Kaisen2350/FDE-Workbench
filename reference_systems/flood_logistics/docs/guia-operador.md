@@ -1,6 +1,6 @@
 # Guía para operadores
 
-Este sistema sirve para seguir la ayuda desde que alguien la pide hasta que otra persona confirma que llegó. Es un prototipo: por ahora se usa solo con datos inventados. Las pantallas todavía pueden cambiar, por eso esta guía explica las tareas y las reglas, no los botones.
+Este sistema sirve para seguir la ayuda desde que alguien la pide hasta que otra persona confirma que llegó. Es un prototipo: por ahora se usa solo con datos inventados. Esta guía explica las tareas y las reglas, no los botones.
 
 **Si hay una persona en peligro, llame a los servicios de emergencia.** Este sistema no pide rescates, no ordena evacuaciones, no decide sobre atención médica y no dice si un camino es seguro.
 
@@ -39,7 +39,7 @@ Puede corregir un pedido mientras no esté verificado. Después, cargue un pedid
 4. Registre si la municipalidad habilitó el sitio y quién lo informó, mencionando la oficina o el documento. Esto condiciona solo los materiales de refugio que entrega la SEN. No frena el resto de la ayuda.
 5. Para verificar una entrega, mire la evidencia usted mismo, por ejemplo el recibo firmado. No puede verificar una entrega que usted informó.
 
-Evite verificar un pedido que cargó usted. El sistema lo permite, pero es mejor que lo haga otra persona.
+No puede verificar un pedido que cargó usted. Tiene que hacerlo otra persona.
 
 ## Depósito
 
@@ -101,8 +101,6 @@ Usted prepara las organizaciones, los artículos, los sitios y los vehículos. N
 Si el sistema dice que no pudo guardar, anote todo en papel.
 
 ## Qué significa cada estado
-
-Las palabras exactas en pantalla pueden variar.
 
 | Estado | Qué significa | Qué hacer |
 |---|---|---|
