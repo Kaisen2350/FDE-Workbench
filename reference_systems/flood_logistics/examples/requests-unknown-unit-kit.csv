@@ -1,0 +1,3 @@
+shelter_id;item_id;amount;unit;urgency;channel;source_reference;needed_by;notes
+SITIO-A;KIT-HIGIENE;40;unidad;NORMAL;LIST;LISTA-FICTICIA-21;;Dato inventado
+SITIO-B;KIT-HIGIENE;40;kit;NORMAL;LIST;LISTA-FICTICIA-22;;Dato inventado
