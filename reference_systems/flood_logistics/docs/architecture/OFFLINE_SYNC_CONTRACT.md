@@ -16,7 +16,7 @@ Offline is the normal path, not a fallback. Losing a request or a delivery confi
 |---|---|
 | `op_id` | UUID made on the device. The key for sending safely twice |
 | `command`, `payload` | As in `API_CONTRACTS.md` |
-| `base_version` | `version` of the record on screen when the person started. Required for `request.update`; send it for `site.check` and `delivery.report` |
+| `base_version` | `version` of the record on screen when the person started. Required for `request.update`, `site.check` and `delivery.report`: without it the server refuses with `BASE_VERSION_REQUIRED`, on every path. `request.create` and `route.report` only add records and need none |
 | `captured_at` | Device time with time zone. Required |
 | `captured_by` | Username. Required. The server refuses another user's operation with `WRONG_USER` |
 | `device_id` | Random ID created once per installation |
@@ -37,7 +37,7 @@ No answer, a 401 or a 5xx: everything stays `PENDING`. After a 401 the screen as
 ## What counts as a conflict
 
 - **`request.update`** when `base_version` is not the current version and the content differs. Both copies go into a `SyncConflict`. The request cannot be verified until someone chooses.
-- **`delivery.report`** when another report for that dispatch has different quantities. Both become `DISPUTED`.
+- **`delivery.report`** is never judged by its version alone. A dispatch also changes for reasons that say nothing about the delivery, such as a recorded cost, and refusing a true report would be worse. The audit entry keeps `base_version` and the dispatch's version on arrival. It is a conflict when another report for that dispatch has different quantities. Both become `DISPUTED`.
 - **`delivery.report`** for a dispatch already closed. Kept as a `SyncConflict`.
 - **`site.check`** based on an old version that disagrees with a recent check. Both are kept, and dispatch to that site stops until someone checks again.
 
@@ -55,6 +55,8 @@ IndexedDB database `flood`, version 1:
 The service worker caches the application files only. It never caches `/api/` answers.
 
 Offline mode needs a secure context: HTTPS, or `localhost`.
+
+On an iPhone the app must be added to the home screen and used from there. Safari deletes a site's stored data, the queue included, [after 7 days without anyone using the site](https://webkit.org/tracking-prevention/). Not verified on a device.
 
 ## Always on screen
 

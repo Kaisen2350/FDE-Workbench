@@ -720,7 +720,7 @@ function deliveryForm(id, start) {
   const amounts = d.allocation_ids.map(aid => {
     const a = find('allocations', aid), it = item(a ? a.item_id : aid), before = from.lines.find(l => l.allocation_id === aid), warn = h('p', { cls: 'converted', 'aria-live': 'polite' });
     const f = field('received-' + aid, `${it.name}: ${it.base_unit ? UNIT[it.base_unit][3] : 'cantidad'} en buen estado que se entregaron`, 'amount', { item: it, hint: a && `Se despacharon ${base(a.base_amount, it)}. Si no llegó nada, escriba 0.`, value: before && typed(before.received) });
-    const look = () => { const n = parseAmount(f.input.value).value, gap = a && n ? D(a.base_amount) - D(n) : 0n; warn.textContent = gap < 0n ? 'Es más de lo despachado. Revise el conteo antes de guardar.' : gap ? `Faltan ${amount(gap, it.base_unit)}.` : ''; };
+    const look = () => { const n = parseAmount(f.input.value).value, gap = a && n ? D(a.base_amount) - D(n) : 0n; warn.textContent = n ? [`Son ${base(n, it)}.`, gap < 0n ? 'Es más de lo despachado. Revise el conteo antes de guardar.' : gap && `Faltan ${base(gap, it)}.`].filter(Boolean).join(' ') : ''; };
     f.input.addEventListener('input', look); f.node.append(warn);
     f.fill = () => { if (a) { f.input.value = typed(a.base_amount); f.fail(null); look(); S.dirty = true; } };
     return f;

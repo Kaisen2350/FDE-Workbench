@@ -2,7 +2,7 @@
 
 This is for the person who looks after the server in a small organization. It assumes one Linux server and basic use of a terminal. Run commands from the application folder, `reference_systems/flood_logistics`, unless a step says otherwise.
 
-Use invented data only until every [gate](05-threat-model.md#gates-before-real-data) is met.
+This version accepts invented data only, and no setting changes that. Usernames must start with `demo-`. Allowing real data takes a code change, after every [gate](05-threat-model.md#gates-before-real-data) is met.
 
 The application, backup, encryption and PostgreSQL commands below were run on Linux, with SQLite and PostgreSQL 16, on 25 December 2026, using test paths and ports. The `sudo`, `systemctl` and `git` commands were not run, nor was anything marked **not tested**.
 
@@ -81,7 +81,6 @@ The application locks an account after five wrong passwords, but does not limit 
 | `FLOOD_SITE_CHECK_HOURS` | `12` | How long a site check is valid for dispatch |
 | `FLOOD_ROUTE_REPORT_HOURS` | `6` | How long a route report counts as recent |
 | `FLOOD_REQUIRE_TWO_PEOPLE` | `yes` | `no` lets one person do both halves of any step that needs two. Leave it at `yes` |
-| `FLOOD_REAL_DATA_LEGALLY_REVIEWED` | `no` | While it is not `yes`, every new record is labelled synthetic, whatever its form says. With `yes`, the default label is customer data. It only controls the label. It does not stop anyone from entering real data |
 | `FLOOD_INSECURE_COOKIE` | `no` | `yes` sends the session cookie without HTTPS. `--local-demo` sets it. Never use it on a real server |
 
 `serve` also accepts `--host` and `--port`. The hours are assumptions that an operator should decide. Restart the server after a change.
@@ -89,8 +88,8 @@ The application locks an account after five wrong passwords, but does not limit 
 ## Users and roles
 
 ```sh
-python -m flood_logistics user-save maria-deposito WAREHOUSE
-python -m flood_logistics user-deactivate maria-deposito
+python -m flood_logistics user-save demo-deposito2 WAREHOUSE
+python -m flood_logistics user-deactivate demo-deposito2
 ```
 
 `user-save` asks for the password once, without showing it, so type carefully. It needs at least 10 characters. Running it again for the same username **replaces both the roles and the password**, ends the person's sessions and reactivates a deactivated account. Users cannot change their own password. Usernames appear in the permanent audit log, so agree with the staff on what to use.

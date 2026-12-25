@@ -1,6 +1,6 @@
 # Guía para operadores
 
-Este sistema sirve para seguir la ayuda desde que alguien la pide hasta que otra persona confirma que llegó. Es un prototipo: por ahora se usa solo con datos inventados. Esta guía explica las tareas y las reglas, no los botones.
+Este sistema sirve para seguir la ayuda desde que alguien la pide hasta que otra persona confirma que llegó. Es un prototipo: se usa solo con datos inventados. Los nombres de organizaciones, lugares y rutas tienen que decir «ficticio» o «demo», y el sistema rechaza los que no lo dicen. Esta guía explica las tareas y las reglas, no los botones.
 
 **Si hay una persona en peligro, llame a los servicios de emergencia.** Este sistema no pide rescates, no ordena evacuaciones, no decide sobre atención médica y no dice si un camino es seguro.
 
@@ -62,7 +62,7 @@ No puede verificar un pedido que cargó usted. Tiene que hacerlo otra persona.
 2. No puede autorizar lo que usted mismo propuso o planificó.
 3. Antes de autorizar un despacho, averigüe el estado del camino y anote en qué se basa. Si no hay informes recientes o no coinciden, usted decide y queda registrado. Si el último informe dice que está cerrado, busque otra ruta.
 
-El sistema muestra lo que otros informaron. Nunca garantiza que se pueda pasar.
+Los informes de rutas aparecen como «Sin verificar». La fuente es lo que escribió quien informó: que diga «oficial» no prueba nada. Averigüe usted y anote a quién consultó. El sistema nunca garantiza que se pueda pasar.
 
 ## Campo
 
@@ -97,6 +97,7 @@ Usted prepara las organizaciones, los artículos, los sitios y los vehículos. N
 3. Al recuperar la señal, abra el sistema, entre con su usuario y espere hasta que no quede nada pendiente.
 4. Hasta entonces, no borre los datos del navegador, no desinstale la aplicación y no cambie de celular. Lo pendiente está solo en ese aparato.
 5. Controle que la fecha y la hora del celular estén bien.
+6. En un iPhone, agregue el sistema a la pantalla de inicio y ábralo siempre desde ahí. Si lo usa en Safari y pasan 7 días sin abrirlo, el teléfono puede borrar lo pendiente.
 
 Si el sistema dice que no pudo guardar, anote todo en papel.
 

@@ -199,6 +199,10 @@ class OfflineBrowser(unittest.TestCase):
         device.hook("delivery-open").click()
         device.fill("delivery-form", **{f"received-{allocation}": 790, "receiver_role": "COMMITTEE_MEMBER",
                                         "evidence_kind": "SIGNED_RECEIPT", "evidence_reference": "REC-0042"})
+        # People count drums, not litres, so the form shows both.
+        device.fill("delivery-form", **{f"received-{allocation}": 700})
+        expect(device.hook("delivery-form")).to_contain_text(re.compile(r"Son 700\s*litros \(35\s*bidones\)\. Faltan 100\s*litros \(5\s*bidones\)"))
+        device.fill("delivery-form", **{f"received-{allocation}": 790})
         device.hook("delivery-save").click()
         device.entries("delivery.report", "PENDING")
         after = datetime.now(timezone.utc)

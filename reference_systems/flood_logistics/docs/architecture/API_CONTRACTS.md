@@ -27,7 +27,7 @@ Status codes: 401 not logged in, 403 not allowed, 404 not found, 409 refused by 
 
 Success: `{"outcome": "APPLIED", "id", "version", "state", …}`. Sending the same `op_id` again returns the first answer with `"repeated": true`.
 
-`base_version` is the `version` of the record on the person's screen. Send it with `request.verify`, `request.reject`, `request.decide_duplicate`, `request.close_unmet`, `allocation.authorize`, `dispatch.authorize`, `dispatch.depart` and `delivery.verify`. When the record has changed since, the server refuses with `STALE_VERSION`, so nobody approves something they did not see. `null` skips this check.
+`base_version` is the `version` of the record on the person's screen. Send it with `request.verify`, `request.reject`, `request.decide_duplicate`, `request.close_unmet`, `allocation.authorize`, `dispatch.authorize`, `dispatch.depart` and `delivery.verify`. When the record has changed since, the server refuses with `STALE_VERSION`, so nobody approves something they did not see. `null` skips this check for these eight. `request.update`, `site.check` and `delivery.report` always need it, see [offline sync](OFFLINE_SYNC_CONTRACT.md).
 
 <!-- generated: commands -->
 | Command | Roles | Offline | Payload |
@@ -80,4 +80,8 @@ Records have the fields in `DOMAIN_CONTRACTS.md`, plus:
 - `sites[]`: `current_check` (or null) and `municipal_status`. For `INTAKE`, `WAREHOUSE` and `ADMIN`, only the current check is sent, and its location reads "Reservada para su rol".
 - `requests[]`: `overdue`, and `progress` by `line_id`: `{need, proposed, authorized, in_transit, delivered, uncovered, undelivered}`.
 - `lots[]`: `on_hand`, `reserved`, `free`, and `problem` (Spanish text, or null).
-- `routes[]`: `{route, assessment, reports[]}`.
+- `routes[]`: `{route, verification, reporters, assessment, reports[]}`. `verification` is always `UNVERIFIED`, because `source` is whatever the reporter typed. `reporters` counts the people who reported. Screens must show both the word and that the source is only a claim.
+
+## Synthetic data only
+
+The server refuses with `SYNTHETIC_ONLY`: a `provenance` other than `SYNTHETIC`; an organization, site, district, warehouse, route or location whose text does not contain "demo", "ficticio" or "inventado"; and any coordinates. The rules are in `application/synthetic_gate.py`. No setting changes them.
