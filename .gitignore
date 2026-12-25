@@ -35,3 +35,5 @@ client_secret*.json
 Thumbs.db
 *.bak
 *.log
+*.sqlite3-*
+*.partial

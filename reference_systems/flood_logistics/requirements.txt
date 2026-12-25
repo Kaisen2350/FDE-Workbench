@@ -1,0 +1,5 @@
+fastapi>=0.110
+pydantic>=2.6
+uvicorn>=0.27
+# Only for PostgreSQL:
+# psycopg[binary]>=3.1

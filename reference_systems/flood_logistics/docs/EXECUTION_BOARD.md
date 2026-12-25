@@ -1,0 +1,18 @@
+# Execution board
+
+Working state of the build, so work can resume from here. States: READY, IN_PROGRESS, BLOCKED, REVIEW, INTEGRATED, VERIFIED. A task is VERIFIED only after the lead has integrated it and run the tests.
+
+The lead owns `domain/`, `application/`, `infrastructure/`, `api/`, dependencies, `docs/architecture/`, this board and all merges.
+
+| ID | Task | Owner | Files | Depends on | Done when | State |
+|---|---|---|---|---|---|---|
+| A1 | Domain, storage, audit, roles, sync, CSV, report, backup | Lead (A) | `flood_logistics/` except `web/` | none | 12 scenarios, sync and control tests pass on SQLite and PostgreSQL | VERIFIED |
+| A2 | Shared contracts | Lead | `docs/architecture/`, `tools/render_contracts.py` | A1 | Generated tables match the code | VERIFIED |
+| B1 | Device store, queue and service worker | Frontend (B) | `web/store.js`, `web/sw.js`, `web/manifest.webmanifest`, `web/icon.svg` | A2 | Contract rules 1 to 5 hold | READY |
+| B2 | Operator screens in Spanish | Frontend (B) | `web/index.html`, `web/app.js`, `web/style.css` | A2 | The whole workflow can be done on a 360 px screen | READY |
+| C1 | Adversarial server tests | QA (C) | `tests/test_adversarial.py` | A2 | Findings reported with a failing test each | READY |
+| C2 | Browser tests, with the three mandatory offline ones | QA (C) | `tests/test_offline_browser.py` | A2; runs after B1, B2 | Pass on the integrated branch | READY |
+| D1 | Threat model, operations, README, operator guide | Docs (D) | `README.md`, `docs/05-threat-model.md`, `docs/operations.md`, `docs/guia-operador.md` | A2 | Every claim matches code or a test | READY |
+| D2 | Synthetic CSV datasets | Docs (D) | `examples/`, `tests/test_examples.py` | A2 | Good files import, bad files are refused | READY |
+| I1 | Integration, full run on both databases, on-screen walkthrough | Lead | all | B, C, D | All tests pass; screens checked by eye | READY |
+| P1 | Push the branch and open a pull request | Lead | none | GitHub access | Branch is on GitHub | BLOCKED |
