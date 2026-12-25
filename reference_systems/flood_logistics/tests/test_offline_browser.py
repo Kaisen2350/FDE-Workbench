@@ -47,6 +47,7 @@ class Device:
         self.hook("login-user").fill(f"demo-{who}")
         self.hook("login-password").fill(PASSWORD)
         self.hook("login-submit").click()
+        expect(self.hook("login-submit")).to_be_hidden(timeout=WAIT)
         expect(self.hook("nav-queue")).to_be_visible(timeout=WAIT)
         return self
 

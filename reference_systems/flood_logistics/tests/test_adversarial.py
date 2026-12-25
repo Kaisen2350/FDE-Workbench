@@ -354,6 +354,23 @@ class Concurrency(Case):
         self.assertEqual(self.sync("campo", {**op, "captured_by": "demo-campo"})[0], {
             "op_id": op["op_id"], "outcome": "REJECTED", "code": "OPERATION_REUSED", "message": "Ese identificador ya se usó para otra operación."})
 
+    def test_queue_entry_without_its_author_or_time_is_refused(self):
+        """Without them the server credits whoever is logged in, and takes an old observation as made now."""
+        for field in ("captured_by", "captured_at"):
+            op = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio"}, "status": "OPEN", "source": "Visita"})
+            del op[field]
+            with self.subTest(field):
+                self.assertEqual(self.sync("campo", op)[0]["outcome"], "REJECTED")
+
+    def test_matching_second_report_changes_nothing(self):
+        """STATE_MACHINES.md: a corroborating report is kept and changes nothing."""
+        allocation = self.allocated(self.verified_request())
+        dispatch = self.in_transit(allocation)
+        first = self.run_as("campo", "delivery.report", self.delivery(dispatch, allocation, 800))["id"]
+        self.run_as("campo", "delivery.report", self.delivery(dispatch, allocation, 800, evidence=False))
+        self.verify_delivery(first, allocation, 800)
+        self.assertEqual(self.open_kinds(), [], "a finished delivery still asks for evidence")
+
 
 # Who may do what
 
