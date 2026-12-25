@@ -1,0 +1,5 @@
+shelter_id;item_id;amount;unit;urgency;channel;source_reference;needed_by;notes
+SITIO-A;ARROZ;30;bolsa;HIGH;LIST;LISTA-FICTICIA-11;31/12/2027;Dato inventado para la demostración
+SITIO-A;KIT-HIGIENE;40;unidad;NORMAL;PHONE;LLAMADA-FICTICIA-12;;Dato inventado para la demostración
+SITIO-B;AGUA-BIDON;25;bidon;CRITICAL;IN_PERSON;VISITA-FICTICIA-13;;Dato inventado para la demostración
+SITIO-B;ARROZ;62,5;kg;NORMAL;MESSAGE;MENSAJE-FICTICIO-14;;Dato inventado para la demostración

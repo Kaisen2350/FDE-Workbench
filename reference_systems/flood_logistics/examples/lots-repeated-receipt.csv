@@ -1,0 +1,4 @@
+item_id,warehouse,supplied_by_org_id,amount,unit,expires_on,source_document
+AGUA-BIDON,DEP-1,ORG-DEMO,100,bidon,31/12/2027,REM-001
+FRAZADA,DEP-1,ORG-DEMO,8,caja,,FICTICIO-501
+FRAZADA,DEP-1,ORG-DEMO,8,caja,,FICTICIO-501
