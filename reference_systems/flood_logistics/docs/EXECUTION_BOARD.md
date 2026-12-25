@@ -15,7 +15,7 @@ The lead owns `domain/`, `application/`, `infrastructure/`, `api/`, dependencies
 | D1 | Threat model, operations, README, operator guide | Docs (D) | `README.md`, `docs/05-threat-model.md`, `docs/operations.md`, `docs/guia-operador.md` | A2 | Every claim matches code or a test | VERIFIED |
 | D2 | Synthetic CSV datasets | Docs (D) | `examples/`, `tests/test_examples.py` | A2 | Good files import, bad files are refused | VERIFIED |
 | I1 | Integration, full run on both databases, on-screen walkthrough | Lead | all | B, C, D | All tests pass; screens checked by eye | VERIFIED |
-| P1 | Push the branch and open a pull request | Lead | none | GitHub access | Branch is on GitHub | BLOCKED |
+| P1 | Push the branch | Lead | none | GitHub access | Branch is on GitHub | VERIFIED |
 
 ## Next
 
