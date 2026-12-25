@@ -4,7 +4,7 @@ This is for the person who looks after the server in a small organization. It as
 
 Use invented data only until every [gate](05-threat-model.md#gates-before-real-data) is met.
 
-Every command below was run on Linux with SQLite and PostgreSQL 16 on 25 December 2026, except those marked **not tested**.
+The application, backup, encryption and PostgreSQL commands below were run on Linux, with SQLite and PostgreSQL 16, on 25 December 2026, using test paths and ports. The `sudo`, `systemctl` and `git` commands were not run, nor was anything marked **not tested**.
 
 ## Installing
 
