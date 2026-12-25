@@ -1,0 +1,89 @@
+name: Flood logistics
+
+on:
+  push:
+    paths: ["reference_systems/flood_logistics/**", ".github/workflows/flood-logistics.yml"]
+  pull_request:
+    paths: ["reference_systems/flood_logistics/**", ".github/workflows/flood-logistics.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flood-logistics-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: reference_systems/flood_logistics
+
+jobs:
+  server:
+    name: Server tests, SQLite, Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: reference_systems/flood_logistics/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Every file compiles
+        run: python -m compileall -q -f flood_logistics tests tools
+      - name: The application starts with only its own requirements
+        run: |
+          python -m venv /tmp/runtime
+          /tmp/runtime/bin/pip install -q -r requirements.txt
+          /tmp/runtime/bin/python -m flood_logistics --database /tmp/demo.sqlite3 seed-demo > /dev/null
+          /tmp/runtime/bin/python -m flood_logistics --database /tmp/demo.sqlite3 verify-audit
+      - run: python tools/run_tests.py acceptance adversarial contract controls examples sync
+
+  postgres:
+    name: Server tests, PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: only-for-this-test
+          POSTGRES_DB: flood_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: reference_systems/flood_logistics/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python tools/run_tests.py acceptance adversarial contract controls examples sync
+        env:
+          FLOOD_TEST_POSTGRES: postgresql://postgres:only-for-this-test@127.0.0.1:5432/flood_test
+
+  browser:
+    name: Offline tests in a browser, Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: reference_systems/flood_logistics/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python tools/run_tests.py offline_browser

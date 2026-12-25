@@ -1,7 +1,7 @@
 """Pure rules. No storage, no clock: everything they need is passed in."""
 
 from datetime import date, datetime, timedelta
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Literal, Optional
 
 from pydantic import BaseModel
 
@@ -18,15 +18,15 @@ class Policy(BaseModel):
     duplicate_window_hours: int = 72
     overdue_hours: dict = {"CRITICAL": 12, "HIGH": 24, "NORMAL": 72}
     require_two_people: bool = True
-    # The prototype marks every record synthetic. Real data waits for the legal review.
-    synthetic_only: bool = True
+    # Not a setting. See application/synthetic_gate.py.
+    synthetic_only: Literal[True] = True
 
 
 def lot_problem(lot: InventoryLot, today: date) -> Optional[str]:
     if lot.state != "AVAILABLE":
         return f"El lote {lot.id} no está disponible ({lot.state})."
     if lot.expires_on and lot.expires_on < today:
-        return f"El lote {lot.id} venció el {lot.expires_on.strftime("%d/%m/%Y")}."
+        return f"El lote {lot.id} venció el {lot.expires_on:%d/%m/%Y}."
     return None
 
 

@@ -7,10 +7,9 @@ from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional
 
 from pydantic import ValidationError
 
-from flood_logistics.application import handlers
-from flood_logistics.application.commands import OFFLINE, PAYLOADS, SUBJECTS, Operation
+from flood_logistics.application import handlers, synthetic_gate
+from flood_logistics.application.commands import NEEDS_BASE, OFFLINE, PAYLOADS, SUBJECTS, Operation
 from flood_logistics.domain.errors import DomainError, NotAuthorized
-from flood_logistics.domain.models import Provenance
 from flood_logistics.domain.policies import Policy
 from flood_logistics.domain.roles import Role, allowed
 from flood_logistics.infrastructure import audit
@@ -48,10 +47,6 @@ class Service:
     def __init__(self, db: Database, policy: Optional[Policy] = None, clock: Callable[[], datetime] = utc_now):
         self.db, self.policy, self.clock = db, policy or Policy(), clock
 
-    @property
-    def default_provenance(self) -> Provenance:
-        return Provenance.SYNTHETIC if self.policy.synthetic_only else Provenance.CUSTOMER_PROVIDED
-
     def run(self, actor: Actor, command: str, payload: Dict[str, Any], **meta: Any) -> Dict[str, Any]:
         """Run one command with the caller online. Raises DomainError on refusal."""
         return self.execute(actor, Operation(op_id=meta.pop("op_id", str(uuid.uuid4())), command=command,
@@ -63,6 +58,8 @@ class Service:
         # A device clock can be wrong. Never let it place an observation in the future.
         captured_at = min(op.captured_at, now) if op.captured_at else now
         context: Dict[str, Any] = {"op_id": op.op_id}
+        if op.base_version is not None:
+            context["base_version"] = op.base_version
         if op.captured_at:
             context.update(captured_at=captured_at.isoformat(), device_id=op.device_id)
             if op.captured_at - now > timedelta(minutes=5):
@@ -76,7 +73,7 @@ class Service:
             if not allowed(actor.roles, op.command):
                 raise NotAuthorized()
             with self.db.transaction() as tx:
-                repo = Repository(tx, now, actor.username, roles, op.command, context, self.default_provenance)
+                repo = Repository(tx, now, actor.username, roles, op.command, context)
                 earlier = repo.processed(op.op_id)
                 if earlier:
                     if earlier[0] != fingerprint or earlier[1] != actor.username:
@@ -84,8 +81,9 @@ class Service:
                     return {**earlier[2], "repeated": True}
                 try:
                     data = PAYLOADS[op.command].model_validate(op.payload)
-                    if self.policy.synthetic_only and hasattr(data, "provenance"):
-                        data.provenance = Provenance.SYNTHETIC
+                    synthetic_gate.check_payload(op.command, data)
+                    if op.command in NEEDS_BASE and op.base_version is None:
+                        raise DomainError("BASE_VERSION_REQUIRED", "Falta la versión del registro que se veía en pantalla.")
                     if op.base_version is not None and op.command in SUBJECTS:
                         kind, field = SUBJECTS[op.command]
                         if repo.get(kind, getattr(data, field)).version != op.base_version:

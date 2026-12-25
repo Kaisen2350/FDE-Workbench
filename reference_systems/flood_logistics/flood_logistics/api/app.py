@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from flood_logistics.application import csv_io, queries, report
+from flood_logistics.application import csv_io, queries, report, synthetic_gate
 from flood_logistics.application.commands import Operation
 from flood_logistics.application.service import Actor, Service
 from flood_logistics.domain.errors import DomainError
@@ -156,7 +156,10 @@ def from_environment() -> FastAPI:
     policy = Policy(
         site_check_hours=int(os.environ.get("FLOOD_SITE_CHECK_HOURS", 12)),
         route_report_hours=int(os.environ.get("FLOOD_ROUTE_REPORT_HOURS", 6)),
-        require_two_people=os.environ.get("FLOOD_REQUIRE_TWO_PEOPLE", "yes") != "no",
-        synthetic_only=os.environ.get("FLOOD_REAL_DATA_LEGALLY_REVIEWED", "no") != "yes")
+        require_two_people=os.environ.get("FLOOD_REQUIRE_TWO_PEOPLE", "yes") != "no")
+    if os.environ.get("FLOOD_REAL_DATA_LEGALLY_REVIEWED", "no") != "no":
+        # An earlier version had this setting. Nobody should believe that it still does something.
+        raise DomainError("SYNTHETIC_ONLY", "FLOOD_REAL_DATA_LEGALLY_REVIEWED ya no existe. Esta versión solo acepta datos inventados.")
     service = Service(Database(os.environ.get("FLOOD_DATABASE", "flood.sqlite3")), policy)
+    synthetic_gate.check_database(service.db)
     return create_app(service, secure_cookie=os.environ.get("FLOOD_INSECURE_COOKIE", "no") != "yes")

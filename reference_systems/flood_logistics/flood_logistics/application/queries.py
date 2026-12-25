@@ -63,7 +63,10 @@ def snapshot(service: Service, actor: Actor) -> Dict[str, Any]:
                 mine = {d.route for d in dispatches}
                 reports = [r for r in reports if r.route in mine or r.created_by == actor.username]
             routes = sorted({r.route for r in reports} | {d.route for d in dispatches})
-            out["routes"] = [{"route": route, "assessment": policies.assess_route([r for r in reports if r.route == route], now, policy),
+            # Each source is whatever its author typed. Nothing in the system checks it, so the answer says so.
+            out["routes"] = [{"route": route, "verification": "UNVERIFIED",
+                              "reporters": len({r.created_by for r in reports if r.route == route}),
+                              "assessment": policies.assess_route([r for r in reports if r.route == route], now, policy),
                               "reports": [_dump(r) for r in reports if r.route == route][-10:]} for route in routes]
         if can("read.exceptions"):
             out["exceptions"] = [_dump(e) for e in repo.list(m.ExceptionRecord)]

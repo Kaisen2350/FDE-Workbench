@@ -137,8 +137,6 @@ def update_request(ctx: Context, data: c.UpdateRequest) -> Dict[str, Any]:
     request = ctx.repo.get(m.ReliefRequest, data.request_id)
     if not allowed(ctx.actor.roles, "read.requests") and request.created_by != ctx.user:
         raise DomainError("NOT_YOUR_REQUEST", "Este pedido lo registró otra persona.")
-    if ctx.op.base_version is None:
-        raise DomainError("BASE_VERSION_REQUIRED", "Falta la versión sobre la que se hizo el cambio.")
     changed = request.model_copy(deep=True)
     changed.lines, changed.urgency = _lines(ctx.repo, data.lines), data.urgency
     changed.needed_by, changed.notes = data.needed_by, data.notes
@@ -268,7 +266,7 @@ def check_site(ctx: Context, data: c.CheckSite) -> Dict[str, Any]:
     before = site.current_check
     check = m.SiteCheck(id=new_id("CHK"), location=data.location, status=data.status, source=data.source,
                         observed_at=ctx.captured_at, received_at=ctx.now, recorded_by=ctx.user)
-    stale = ctx.op.base_version is not None and ctx.op.base_version != site.version
+    stale = ctx.op.base_version != site.version
     differs = before is not None and (_place(before.location), before.status) != (_place(check.location), check.status)
     recent = before is not None and abs(check.observed_at - before.observed_at) <= timedelta(hours=ctx.policy.site_check_hours)
     site.checks.append(check)
@@ -577,6 +575,7 @@ def report_delivery(ctx: Context, data: c.ReportDelivery) -> Dict[str, Any]:
     confirmation = m.DeliveryConfirmation(
         id=new_id("ENT"), dispatch_id=dispatch.id, receiver_role=data.receiver_role, receiver_ref=data.receiver_ref,
         lines=[m.DeliveredLine(**x.model_dump()) for x in data.lines], captured_at=ctx.captured_at, provenance=dispatch.provenance)
+    # The version alone decides nothing here: a new cost or a restored backup also changes it. Competing reports decide.
     received = {x.allocation_id: x.received for x in data.lines}
     earlier = [x for x in ctx.repo.list(m.DeliveryConfirmation, parent=dispatch.id) if x.state in ("REPORTED", "DISPUTED")]
     differing = [x for x in earlier if {y.allocation_id: y.received for y in x.lines} != received]
@@ -584,7 +583,7 @@ def report_delivery(ctx: Context, data: c.ReportDelivery) -> Dict[str, Any]:
         confirmation.state = "CORROBORATING"
     elif earlier:
         confirmation.state = "DISPUTED"
-    ctx.repo.add(confirmation)
+    ctx.repo.add(confirmation, dispatch_version=dispatch.version)
     for evidence in data.evidence:
         _add_evidence(ctx, confirmation, evidence)
     corroborating = confirmation.state == "CORROBORATING"

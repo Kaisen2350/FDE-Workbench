@@ -1,7 +1,11 @@
 """Server side of offline work. The browser tests in test_offline_browser.py cover the device side."""
 
+import json
 import unittest
 
+from flood_logistics.application import queries
+from flood_logistics.domain.errors import DomainError
+from flood_logistics.synthetic import actor
 from tests.support import WorkflowCase
 
 
@@ -62,19 +66,49 @@ class Sync(WorkflowCase):
 
     def test_older_site_check_does_not_replace_a_newer_one(self):
         version = self.find("sites", "SITIO-A")["version"]
-        old = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio viejo"}, "status": "OPEN",
+        old = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio ficticio viejo"}, "status": "OPEN",
                                             "source": "Visita"}, base_version=version)
         self.clock.advance(hours=1)
-        self.run_as("verifica", "site.check", shelter_id="SITIO-A", location={"description": "Predio nuevo"}, status="OPEN", source="Visita")
+        self.run_as("verifica", "site.check", shelter_id="SITIO-A", location={"description": "Predio ficticio nuevo"}, status="OPEN", source="Visita")
         self.assertEqual(self.sync("campo", old)[0]["outcome"], "CONFLICT")
         site = self.find("sites", "SITIO-A")
-        self.assertEqual(site["current_check"]["location"]["description"], "Predio nuevo")
+        self.assertEqual(site["current_check"]["location"]["description"], "Predio ficticio nuevo")
         self.assertEqual(len(site["checks"]), 3)
         dispatch = self.planned(self.allocated(self.verified_request()))
         self.refused("SITE_CHECK_CONFLICT", "autoriza", "dispatch.authorize", dispatch_id=dispatch, route_basis="Informe")
         self.clock.advance(minutes=1)
-        self.run_as("campo", "site.check", shelter_id="SITIO-A", location={"description": "Predio nuevo"}, status="OPEN", source="Visita")
+        self.run_as("campo", "site.check", shelter_id="SITIO-A", location={"description": "Predio ficticio nuevo"}, status="OPEN", source="Visita")
         self.run_as("autoriza", "dispatch.authorize", dispatch_id=dispatch, route_basis="Informe")
+
+    def test_changes_to_a_shared_record_must_say_which_version_was_on_screen(self):
+        allocation = self.allocated(self.verified_request())
+        dispatch = self.in_transit(allocation)
+        self.run_as("verifica", "site.check", shelter_id="SITIO-A", location={"description": "Predio ficticio nuevo"}, status="OPEN", source="Visita")
+        checks = len(self.find("sites", "SITIO-A")["checks"])
+        for command, payload, who in (
+                ("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio ficticio viejo"}, "status": "OPEN", "source": "Visita"}, "campo"),
+                ("request.update", {"request_id": self.new_request(item="ARROZ", unit="kg", ref="LISTA-9"), "lines": [{"item_id": "ARROZ", "amount": 1, "unit": "kg"}],
+                                    "urgency": "HIGH"}, "carga"),
+                ("delivery.report", self.delivery(dispatch, allocation, 800), "campo")):
+            with self.subTest(command=command):
+                self.assertEqual(self.sync(who, self.operation(command, payload, who=who, base_version=None))[0]["code"], "BASE_VERSION_REQUIRED")
+                with self.assertRaises(DomainError) as caught:  # the online door is no way around it
+                    self.service.run(actor(f"demo-{who}"), command, payload)
+                self.assertEqual(caught.exception.code, "BASE_VERSION_REQUIRED")
+        self.assertEqual(len(self.find("sites", "SITIO-A")["checks"]), checks)
+        self.assertEqual(self.view()["confirmations"], [])
+
+    def test_delivery_report_from_an_outdated_screen_is_kept_and_its_version_recorded(self):
+        """The dispatch may change for reasons that say nothing about the delivery. Only a competing report is a conflict."""
+        allocation = self.allocated(self.verified_request())
+        dispatch = self.in_transit(allocation)
+        report = self.operation("delivery.report", self.delivery(dispatch, allocation, 800))
+        self.run_as("coordina", "dispatch.record_cost", dispatch_id=dispatch, amount_pyg=150000, document="FACT-1")
+        answer = self.sync("campo", report)[0]
+        self.assertEqual(answer["outcome"], "APPLIED")
+        entry = queries.history(self.service, actor("demo-audita"), answer["id"])[0]
+        details = json.loads(entry["details"]) if isinstance(entry["details"], str) else entry["details"]
+        self.assertEqual((details["base_version"], details["dispatch_version"]), (report["base_version"], report["base_version"] + 1))
 
     def test_one_bad_operation_does_not_block_the_queue(self):
         good = self.operation("request.create", self.request_payload(), who="carga")
@@ -90,7 +124,7 @@ class Sync(WorkflowCase):
         self.assertEqual(self.sync("carga", {**first, "payload": self.request_payload(amount=99)})[0]["code"], "OPERATION_REUSED")
 
     def test_device_clock_ahead_cannot_make_a_check_look_fresh(self):
-        ahead = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio"}, "status": "OPEN", "source": "Visita"})
+        ahead = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio ficticio"}, "status": "OPEN", "source": "Visita"})
         ahead["captured_at"] = "2027-06-01T00:00:00Z"
         self.sync("campo", ahead)
         self.assertEqual(self.find("sites", "SITIO-A")["current_check"]["observed_at"][:10], "2026-12-25")

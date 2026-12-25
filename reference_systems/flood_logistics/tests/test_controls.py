@@ -1,24 +1,29 @@
 """Roles, sessions, audit, concurrency, CSV, backup, and agreement with FDE-Workbench."""
 
+import os
 import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from flood_logistics.api.app import create_app
-from flood_logistics.application import csv_io, report
-from flood_logistics.application.commands import PAYLOADS
+from flood_logistics.api.app import create_app, from_environment
+from flood_logistics.application import csv_io, report, synthetic_gate
+from flood_logistics.application.commands import OFFLINE, PAYLOADS
 from flood_logistics.application.handlers import HANDLERS
 from flood_logistics.application.service import Service
 from flood_logistics.domain.errors import DomainError
-from flood_logistics.domain.models import Provenance
+from flood_logistics.domain.models import Provenance, ResourceItem
 from flood_logistics.domain.policies import Policy
 from flood_logistics.domain.roles import PERMISSIONS, Role
 from flood_logistics.domain.states import TRANSITIONS
 from flood_logistics.infrastructure import audit, backup, users
 from flood_logistics.infrastructure.database import Database
+from flood_logistics.infrastructure.repository import Repository
+from flood_logistics.infrastructure.users import save_user
 from flood_logistics.synthetic import actor
 from tests.support import PASSWORD, POSTGRES, WorkflowCase
 
@@ -132,14 +137,53 @@ class Controls(WorkflowCase):
             self.assertEqual("Predio ficticio" in str(site), sees, who)
             self.assertEqual(site["current_check"]["status"], "OPEN")
 
-    def test_records_are_not_called_synthetic_once_real_data_is_enabled(self):
-        real = Service(self.db, Policy(synthetic_only=False), self.clock)
-        request = real.run(actor("demo-carga"), "request.create", self.request_payload())["id"]
-        self.verify(request)
-        allocation = real.run(actor("demo-coordina"), "allocation.propose", {
-            "request_id": request, "line_id": "L1", "lot_id": self.lots["water"], "amount": 1, "unit": "bidon"})["id"]
-        self.assertEqual(self.find("allocations", allocation)["provenance"], "CUSTOMER_PROVIDED")
-        self.assertFalse(report.build(real, actor("demo-coordina"))["synthetic_only"])
+    # Synthetic data only
+
+    def test_every_way_in_refuses_records_that_are_not_marked_as_invented(self):
+        site = {"shelter_id": "SITIO-A", "status": "OPEN", "source": "Visita"}
+        for who, command, payload in (
+                ("carga", "request.create", {**self.request_payload(), "provenance": "CUSTOMER_PROVIDED"}),
+                ("admin", "organization.create", {"id": "ORG-2", "name": "Fundación Ejemplo"}),
+                ("admin", "site.create", {"id": "SITIO-C", "name": "Polideportivo", "district": "Distrito Demo"}),
+                ("admin", "site.create", {"id": "SITIO-C", "name": "Refugio Demo", "district": "Centro"}),
+                ("campo", "site.check", {**site, "location": {"description": "Escuela del barrio"}}),
+                ("campo", "site.check", {**site, "location": {"description": "Predio ficticio", "latitude": -25.1, "longitude": -57.1}}),
+                ("campo", "route.report", {"route": "RUTA-9", "status": "CLOSED", "source": "Visita"}),
+                ("campo", "route.report", {"route": "DEMOCRACIA", "status": "CLOSED", "source": "Visita"}),
+                ("deposito", "lot.receive", {"item_id": "ARROZ", "warehouse": "GALPON-3", "supplied_by_org_id": "ORG-DEMO", "amount": 1,
+                                             "unit": "kg", "source_document": "REM-9"})):
+            with self.subTest(command=command, payload=payload):
+                self.refused("SYNTHETIC_ONLY", who, command, **payload)
+                if command in OFFLINE:
+                    self.assertEqual(self.sync(who, self.operation(command, payload, who=who))[0]["code"], "SYNTHETIC_ONLY")
+        planned = {"shelter_id": "SITIO-A", "allocation_ids": [self.allocated(self.verified_request())], "vehicle_id": "CAMION-1", "operator": "demo-campo"}
+        self.refused("SYNTHETIC_ONLY", "coordina", "dispatch.plan", route="RUTA-9", **planned)
+        rows = ",".join(csv_io.COLUMNS["lots"]) + "\nARROZ,GALPON-3,ORG-DEMO,1,kg,,REM-9\n"
+        answer = csv_io.import_csv(self.service, actor("demo-deposito"), "lots", rows, commit=True)
+        self.assertEqual((answer["imported"], len(answer["errors"])), (0, 1))
+        with self.assertRaises(DomainError):
+            save_user(self.db, self.clock(), "test", "ana-perez", [Role.FIELD], PASSWORD)
+
+    def test_no_setting_opens_the_door_to_real_data(self):
+        with self.assertRaises(ValidationError):
+            Policy(synthetic_only=False)
+        with mock.patch.dict(os.environ, {"FLOOD_REAL_DATA_LEGALLY_REVIEWED": "yes"}), self.assertRaises(DomainError) as caught:
+            from_environment()
+        self.assertEqual(caught.exception.code, "SYNTHETIC_ONLY")
+
+    def test_a_database_with_other_data_is_not_served(self):
+        synthetic_gate.check_database(self.db)
+        with self.db.transaction() as tx:
+            repo = Repository(tx, self.clock(), "demo-admin")
+            repo.add(ResourceItem(id="OTRO", name="Arroz", category="FOOD", base_unit="kg", provenance="CUSTOMER_PROVIDED"))
+        with self.assertRaises(DomainError) as caught:
+            synthetic_gate.check_database(self.db)
+        self.assertEqual(caught.exception.code, "SYNTHETIC_ONLY")
+
+    def test_route_reports_say_that_nobody_verified_them(self):
+        self.run_as("campo", "route.report", route="RUTA-DEMO-1", status="PASSABLE", source="Ministerio (ficticio), informe oficial")
+        route = next(r for r in self.view("autoriza")["routes"] if r["route"] == "RUTA-DEMO-1")
+        self.assertEqual((route["verification"], route["reporters"]), ("UNVERIFIED", 2))
 
     # HTTP
 
@@ -176,8 +220,8 @@ class Controls(WorkflowCase):
 
     def test_csv_import_is_all_or_nothing_and_not_repeatable(self):
         header = ",".join(csv_io.COLUMNS["lots"]) + "\n"
-        good = header + "FRAZADA,DEP-1,ORG-DEMO,12,caja,,REM-100\nARROZ,DEP-1,ORG-DEMO,\"12,5\",kg,31/12/2027,REM-101\n"
-        bad = good + "ARROZ,DEP-1,ORG-DEMO,1.500,kg,,REM-102\nARROZ,DEP-1,ORG-DEMO,5,kit,,REM-103\n"
+        good = header + "FRAZADA,DEP-DEMO-1,ORG-DEMO,12,caja,,REM-100\nARROZ,DEP-DEMO-1,ORG-DEMO,\"12,5\",kg,31/12/2027,REM-101\n"
+        bad = good + "ARROZ,DEP-DEMO-1,ORG-DEMO,1.500,kg,,REM-102\nARROZ,DEP-DEMO-1,ORG-DEMO,5,kit,,REM-103\n"
         who = actor("demo-deposito")
         before = len(self.view()["lots"])
         result = csv_io.import_csv(self.service, who, "lots", bad, commit=True)
@@ -188,7 +232,7 @@ class Controls(WorkflowCase):
         self.assertEqual(len(self.view()["lots"]), before + 2)
         with self.assertRaises(DomainError):
             csv_io.import_csv(self.service, who, "lots", good, commit=True)
-        again = csv_io.import_csv(self.service, who, "lots", good + "ARROZ,DEP-1,ORG-DEMO,1,kg,,REM-104\n", commit=True)
+        again = csv_io.import_csv(self.service, who, "lots", good + "ARROZ,DEP-DEMO-1,ORG-DEMO,1,kg,,REM-104\n", commit=True)
         self.assertEqual([e["row"] for e in again["errors"]], [2, 3], "the same receipt in another file is caught too")
 
     def test_csv_requests_and_formula_cells(self):

@@ -1,6 +1,6 @@
 """Synthetic demonstration data. Every place, organization and quantity here is invented."""
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from flood_logistics.application.service import Actor, Service
 from flood_logistics.domain.errors import DomainError
@@ -26,8 +26,8 @@ def seed_reference(service: Service, password: str) -> Dict[str, str]:
     for name, roles in USERS.items():
         save_user(service.db, service.clock(), "setup", name, roles, password)
 
-    def run(who: str, command: str, **payload: Any) -> str:
-        return service.run(actor(who), command, payload)["id"]
+    def run(who: str, command: str, base_version: Optional[int] = None, **payload: Any) -> str:
+        return service.run(actor(who), command, payload, base_version=base_version)["id"]
 
     run("demo-admin", "organization.create", id="ORG-DEMO", name="Organización Demo (ficticia)")
     run("demo-admin", "organization.create", id="ORG-SEN", name="SEN (procedencia, datos ficticios)", is_sen=True)
@@ -41,7 +41,7 @@ def seed_reference(service: Service, password: str) -> Dict[str, str]:
     for site, name, district in (("SITIO-A", "Refugio Ficticio Lapacho", "Distrito Demo Norte"),
                                  ("SITIO-B", "Refugio Ficticio Tajy", "Distrito Demo Sur")):
         run("demo-admin", "site.create", id=site, name=name, district=district)
-        run("demo-verifica", "site.check", shelter_id=site, location={"description": f"Predio ficticio de {name}"},
+        run("demo-verifica", "site.check", base_version=1, shelter_id=site, location={"description": f"Predio ficticio de {name}"},
             status="OPEN", source="Llamada al sitio (ficticia)")
     run("demo-verifica", "site.set_authorization", shelter_id="SITIO-A", status="ENABLED", source="Resolución ficticia 01")
     run("demo-verifica", "site.set_authorization", shelter_id="SITIO-B", status="NOT_ENABLED", source="Consulta ficticia 02")
@@ -50,7 +50,7 @@ def seed_reference(service: Service, password: str) -> Dict[str, str]:
     run("demo-verifica", "route.report", route="RUTA-DEMO-1", status="PASSABLE", source="Informe vial ficticio")
 
     def lot(item: str, amount: int, unit: str, document: str, org: str = "ORG-DEMO", expires: Any = None) -> str:
-        return run("demo-deposito", "lot.receive", item_id=item, warehouse="DEP-1", supplied_by_org_id=org, amount=amount,
+        return run("demo-deposito", "lot.receive", item_id=item, warehouse="DEP-DEMO-1", supplied_by_org_id=org, amount=amount,
                    unit=unit, source_document=document, expires_on=expires)
 
     return {

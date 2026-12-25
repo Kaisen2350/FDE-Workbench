@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import random
 import socket
 import subprocess
 import sys
@@ -14,7 +15,8 @@ APP = Path(__file__).resolve().parents[1]
 
 
 def free_port() -> int:
-    for port in range(8201, 8300):
+    # Random, so test classes that run at the same time do not end up on each other's server.
+    for port in random.sample(range(10_000, 30_000), 50):
         with contextlib.closing(socket.socket()) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:

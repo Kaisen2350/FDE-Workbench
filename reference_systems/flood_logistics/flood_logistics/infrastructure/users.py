@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
+from flood_logistics.application import synthetic_gate
 from flood_logistics.application.service import Actor
 from flood_logistics.domain.errors import DomainError
 from flood_logistics.domain.roles import Role
@@ -37,6 +38,7 @@ def _matches(password: str, stored: str) -> bool:
 
 def save_user(db: Database, now: datetime, by: str, username: str, roles: Iterable[Role], password: str) -> None:
     """Create a user, or replace their roles and password. Existing sessions end."""
+    synthetic_gate.check_username(username)
     names = ",".join(sorted({Role(r).value for r in roles}))
     if len(password) < MIN_PASSWORD:
         raise DomainError("WEAK_PASSWORD", f"La clave debe tener al menos {MIN_PASSWORD} caracteres.")

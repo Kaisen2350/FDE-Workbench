@@ -1,3 +1,3 @@
 item_id,warehouse,supplied_by_org_id,amount,unit,expires_on,source_document
-FRAZADA,DEP-1,ORG-DEMO,5,caja,,FICTICIO-401
-FRAZADA,DEP-1,ORG-DEMO,5,bolsa,,FICTICIO-402
+FRAZADA,DEP-DEMO-1,ORG-DEMO,5,caja,,FICTICIO-401
+FRAZADA,DEP-DEMO-1,ORG-DEMO,5,bolsa,,FICTICIO-402

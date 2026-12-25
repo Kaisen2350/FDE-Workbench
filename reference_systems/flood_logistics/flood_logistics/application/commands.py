@@ -26,7 +26,7 @@ class CreateRequest(Contract):
     needed_by: Optional[date] = None
     notes: OptionalText = ""
     owner: Optional[Id] = Field(None, description="Defaults to whoever registers it")
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 class UpdateRequest(Contract):
@@ -72,7 +72,7 @@ class CreateSite(Contract):
     id: NewId
     name: Text
     district: Text
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 class CheckSite(Contract):
@@ -93,7 +93,7 @@ class ReportRoute(Contract):
     status: m.RouteStatus
     source: Text
     notes: OptionalText = ""
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 class CreateItem(Contract):
@@ -103,7 +103,7 @@ class CreateItem(Contract):
     base_unit: UnitCode
     packs: Dict[UnitCode, Amount] = Field(default_factory=dict)
     contents: OptionalText = ""
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 class ReceiveLot(Contract):
@@ -114,7 +114,7 @@ class ReceiveLot(Contract):
     unit: UnitCode
     expires_on: Optional[date] = None
     source_document: Ref
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 class AdjustLot(Contract):
@@ -147,7 +147,7 @@ class CreateVehicle(Contract):
     label: Ref
     mode: m.VehicleMode
     lent_by_org_id: Optional[Id] = None
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 class PlanDispatch(Contract):
@@ -228,7 +228,7 @@ class CreateOrganization(Contract):
     id: NewId
     name: Text
     is_sen: bool = False
-    provenance: m.Provenance = m.Provenance.CUSTOMER_PROVIDED
+    provenance: m.Provenance = m.Provenance.SYNTHETIC
 
 
 PAYLOADS: Dict[str, Type[Contract]] = {
@@ -251,6 +251,8 @@ PAYLOADS: Dict[str, Type[Contract]] = {
 
 # These work without a connection. They record what a person saw. None of them commits stock or a vehicle.
 OFFLINE = frozenset({"request.create", "request.update", "site.check", "route.report", "delivery.report"})
+# Of those, the ones about a record that others may have changed meanwhile. The device must say which version it had.
+NEEDS_BASE = frozenset({"request.update", "site.check", "delivery.report"})
 
 
 class Operation(Contract):

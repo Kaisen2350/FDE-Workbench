@@ -34,7 +34,7 @@ const MUNICIPAL = { ENABLED: 'Habilitado por la municipalidad', NOT_ENABLED: 'No
 const ROUTE = { PASSABLE: 'Se puede pasar', RESTRICTED: 'Paso con restricciones', CLOSED: 'Cerrada' };
 const ASSESS = {
   NO_REPORTS: 'Nadie informó sobre esta ruta', STALE: 'Solo hay informes viejos', CONFLICTING: 'Los informes recientes no coinciden',
-  REPORTED_PASSABLE: 'Informes recientes: se puede pasar', REPORTED_RESTRICTED: 'Informes recientes: paso con restricciones', REPORTED_CLOSED: 'Informes recientes: ruta cerrada',
+  REPORTED_PASSABLE: 'Sin verificar: dicen que se puede pasar', REPORTED_RESTRICTED: 'Sin verificar: dicen que hay restricciones', REPORTED_CLOSED: 'Sin verificar: dicen que está cerrada',
 };
 const RECEIVER = { SITE_COORDINATOR: 'Encargado o encargada del sitio', COMMITTEE_MEMBER: 'Integrante de la comisión', MUNICIPAL_STAFF: 'Personal municipal', OTHER: 'Otro' };
 const EVIDENCE = { SIGNED_RECEIPT: 'Recibo firmado', PHOTO_REFERENCE: 'Foto (número o código)', PHONE_CONFIRMATION: 'Confirmación por teléfono', VISUAL_CHECK: 'Comprobación a la vista', DOCUMENT: 'Otro documento' };
@@ -216,7 +216,7 @@ function blockers(d) {
     const approved = d.state === 'AUTHORIZED' && site.checks.find(c => c.id === d.approved_check_id);
     if (approved && place(approved.location) !== place(site.current_check.location)) out.push('El sitio cambió de lugar. ' + AGAIN);
   }
-  if (route && route.assessment === 'REPORTED_CLOSED') out.push('Los informes dicen que la ruta está cerrada.');
+  if (route && route.assessment === 'REPORTED_CLOSED') out.push('Hay informes, sin verificar, de que la ruta está cerrada.');
   else if (d.state === 'AUTHORIZED' && route && d.route_decision && ![d.route_decision.assessment, 'REPORTED_PASSABLE'].includes(route.assessment)) out.push('Los informes de la ruta cambiaron. ' + AGAIN);
   if (vehicle && vehicle.state === 'OUT_OF_SERVICE') out.push('El vehículo está fuera de servicio.');
   return out;
@@ -317,6 +317,8 @@ async function saveLocal(command, payload, version, then) {
 }
 
 // ---------- Forms ----------
+// This version refuses real data (synthetic_gate.py). Checked here too, so an offline entry is not refused hours later.
+const INVENTED = v => !v || /(?<!\p{L})(demo|fictici[oa]s?|inventad[oa]s?)(?!\p{L})/iu.test(v) ? null : 'Esta versión solo acepta datos inventados. Agregue «ficticio» o «demo».';
 let serial = 0;
 // kind: text, area, ref, id, amount, integer, date, select, check
 function field(name, label, kind = 'text', spec = {}) {
@@ -753,47 +755,46 @@ function siteView(id) {
     open(['CONFLICTING_SITE_CHECK'], { shelter_id: id }).length > 0 && note('Dos verificaciones recientes no coinciden. Hace falta una nueva para poder despachar.', 'bad'),
     !freshSite(s) && !pending && note(`Falta verificar ubicación y estado en las últimas ${policy().site_check_hours} horas. Sin eso no sale ningún despacho.`, 'warn'),
     actions(can('site.check') && h('a', { href: `#/sitios/${enc(id)}/verificar`, cls: 'button primary', test: 'action-site.check' }, 'Verificar sitio'), act('site.set_authorization', [id])),
-    section('Dónde está y cómo funciona', c ? facts([['Estado', SITE[c.status]], ['Lugar', c.location.description], ['Coordenadas', c.location.latitude != null && `${degrees(c.location.latitude)}; ${degrees(c.location.longitude)}`], ['Fuente', c.source], ['Verificado', `${when(c.observed_at)} por ${c.recorded_by}`]]) : none('Nunca se verificó.')),
+    section('Dónde está y cómo funciona', c ? facts([['Estado', SITE[c.status]], ['Lugar', c.location.description], ['Coordenadas', c.location.latitude != null && `${degrees(c.location.latitude)}; ${degrees(c.location.longitude)}`], ['Fuente que declaró', c.source], ['Registrado', `${when(c.observed_at)} por ${c.recorded_by}`]]) : none('Nunca se verificó.')),
     section('Habilitación municipal', para(strong(MUNICIPAL[s.municipal_status])), hint('Solo se exige para materiales de refugio provistos por la SEN. No frena otra ayuda.'),
-      h('ul', { cls: 'log' }, [...s.authorizations].reverse().map(a => h('li', null, `${MUNICIPAL[a.status]} · ${when(a.verified_at)} · ${a.verified_by}`, h('br'), 'Fuente: ' + a.source)))),
-    earlier.length > 0 && section('Verificaciones anteriores', h('ul', { cls: 'log' }, earlier.map(x => h('li', null, strong(SITE[x.status]), ` · ${x.location.description} `, place(x.location) !== place(c.location) && tag('Otro lugar', 'warn'), h('br'), `${when(x.observed_at)} · ${x.recorded_by} · Fuente: ${x.source}`)))), history(id)];
+      h('ul', { cls: 'log' }, [...s.authorizations].reverse().map(a => h('li', null, `${MUNICIPAL[a.status]} · ${when(a.verified_at)} · ${a.verified_by}`, h('br'), `Fuente que declaró: «${a.source}»`)))),
+    earlier.length > 0 && section('Verificaciones anteriores', h('ul', { cls: 'log' }, earlier.map(x => h('li', null, strong(SITE[x.status]), ` · ${x.location.description} `, place(x.location) !== place(c.location) && tag('Otro lugar', 'warn'), h('br'), `${when(x.observed_at)} · ${x.recorded_by} · Fuente que declaró: «${x.source}»`)))), history(id)];
 }
 function siteCheckForm(id, start) {
   const s = find('sites', id);
   if (!s) return lost('#/sitios', 'Sitios');
   const version = s.version, from = start || {}, before = from.location || s.current_check && s.current_check.location || {};
-  const within = limit => v => /^-?\d{1,3}([.,]\d+)?$/.test(v) && Math.abs(number(v)) <= limit ? null : 'Ejemplo: -25,2867', number = v => v === null ? null : Number(v.replace(',', '.'));
-  const latitude = field('latitude', 'Latitud', 'text', { optional: true, value: degrees(before.latitude), test: within(90) }), longitude = field('longitude', 'Longitud', 'text', { optional: true, value: degrees(before.longitude), test: within(180) });
   return [back('#/sitios/' + enc(id), s.name), title('Verificar sitio', h('p', { cls: 'sub' }, s.name)), waiting('site.check', 'shelter_id', id) && note('Ya hay una verificación sin enviar. Si esta dice algo distinto, el sistema va a pedir una nueva.', 'warn'), form({
     test: 'site-form', saveTest: 'site-save', submit: 'Guardar verificación',
     fields: [field('status', '¿Cómo está el sitio?', 'select', { options: options(SITE), value: from.status }),
-      field('description', '¿Dónde está ahora?', 'area', { hint: 'Si sigue en el mismo lugar, deje el texto igual. Si se mudó, cámbielo. Nunca escriba el domicilio de una persona.', value: before.description }),
-      { node: h('details', { open: before.latitude != null }, h('summary', null, 'Coordenadas (opcional)'), latitude.node, longitude.node), read: out => [latitude.read(out), longitude.read(out)].find(Boolean)
-        || ((out.latitude === null) !== (out.longitude === null) ? (out.latitude === null ? latitude : longitude).fail('Complete las dos o ninguna.') : null) },
+      field('description', '¿Dónde está ahora?', 'area', { hint: 'Si sigue en el mismo lugar, deje el texto igual. Si se mudó, cámbielo. Debe ser un lugar inventado y decirlo.', value: before.description, test: INVENTED }),
       field('source', '¿Cómo lo sabe?', 'text', { hint: 'Ejemplo: visita, llamada al sitio.', private: true, value: from.source })],
-    save: v => saveLocal('site.check', { shelter_id: id, status: v.status, source: v.source, location: { description: v.description, latitude: number(v.latitude), longitude: number(v.longitude) } }, version, () => '#/sitios/' + enc(id)),
+    save: v => saveLocal('site.check', { shelter_id: id, status: v.status, source: v.source, location: { description: v.description } }, version, () => '#/sitios/' + enc(id)),
   })];
 }
 const reportButton = route => can('route.report') && h('a', { href: '#/ruta-informar' + (route ? '/' + enc(route) : ''), cls: 'button primary', test: 'action-route.report' }, 'Informar sobre una ruta');
-const ROUTE_NOTE = 'El sistema solo resume lo que se informó. La decisión de pasar es siempre de una persona.';
+// A source is whatever its author typed, so every screen that shows one says that nobody checked it.
+const ROUTE_NOTE = () => note([strong('Informes sin verificar. '), 'La fuente es lo que escribió quien informó. No prueba que el informe sea oficial ni que alguien lo haya comprobado. Confirme el paso por su cuenta: la decisión es siempre de una persona.'], 'warn');
+const reporters = r => r.reporters === 1 ? '1 persona informó' : `${r.reporters} personas informaron`;
+const routeReport = x => h('li', { test: 'route-report' }, strong(`${ROUTE[x.status]} `), tag('Sin verificar', 'warn'), h('br'), `${when(x.observed_at)} (${ago(x.observed_at)}) · lo cargó ${x.created_by}`, h('br'), `Fuente que declaró: «${x.source}»`, x.notes ? ` · ${x.notes}` : '');
 function routesView() {
   const list = all('routes'), pending = S.queue.filter(op => op.command === 'route.report' && op.state === 'PENDING' && mine(op));
-  return [back('#/sitios', 'Sitios y rutas'), title('Rutas', actions(reportButton())), hint(ROUTE_NOTE),
+  return [back('#/sitios', 'Sitios y rutas'), title('Rutas', actions(reportButton())), ROUTE_NOTE(),
     pending.map(op => note(`Guardado sin enviar: ${op.payload.route}, ${ROUTE[op.payload.status].toLowerCase()}.`, 'warn')),
-    list.length ? h('ul', { cls: 'rows' }, list.map(r => row('#/rutas/' + enc(r.route), 'route-' + r.route, r.route, tag(ASSESS[r.assessment], { REPORTED_PASSABLE: '', REPORTED_CLOSED: 'bad' }[r.assessment] ?? 'warn'), r.reports.length > 0 && 'Último informe: ' + ago(r.reports.map(x => x.observed_at).sort().pop())))) : none(S.snap.routes ? 'Todavía no hay informes de rutas.' : 'Su rol no ve los informes de rutas.')];
+    list.length ? h('ul', { cls: 'rows' }, list.map(r => row('#/rutas/' + enc(r.route), 'route-' + r.route, r.route, tag(ASSESS[r.assessment], { REPORTED_PASSABLE: '', REPORTED_CLOSED: 'bad' }[r.assessment] ?? 'warn'), r.reports.length > 0 && reporters(r) + ' · Último informe: ' + ago(r.reports.map(x => x.observed_at).sort().pop())))) : none(S.snap.routes ? 'Todavía no hay informes de rutas.' : 'Su rol no ve los informes de rutas.')];
 }
 function routeView(route) {
   const r = routeInfo(route);
   if (!r) return lost('#/rutas', 'Rutas');
-  return [back('#/rutas', 'Rutas'), title(route, h('p', { cls: 'sub' }, ASSESS[r.assessment])), hint(ROUTE_NOTE), actions(reportButton(route)),
-    section('Informes', h('ul', { cls: 'log' }, [...r.reports].sort((a, b) => b.observed_at.localeCompare(a.observed_at)).map(x => h('li', null, strong(ROUTE[x.status]), ` · ${when(x.observed_at)} (${ago(x.observed_at)}) · ${x.created_by}`, h('br'), 'Fuente: ' + x.source, x.notes ? ' · ' + x.notes : ''))))];
+  return [back('#/rutas', 'Rutas'), title(route, h('p', { cls: 'sub' }, ASSESS[r.assessment])), ROUTE_NOTE(), actions(reportButton(route)),
+    section('Informes', h('ul', { cls: 'log' }, [...r.reports].sort((a, b) => b.observed_at.localeCompare(a.observed_at)).map(routeReport)))];
 }
 function routeForm(route, start) {
   const from = start || { route };
   return [back('#/rutas', 'Rutas'), title('Informar sobre una ruta'), form({ test: 'route-form', saveTest: 'route-save', submit: 'Guardar informe', fields: [
-    field('route', 'Ruta o tramo', 'ref', { hint: 'Use el mismo código que los demás. Ejemplo: RUTA-DEMO-1.', list: all('routes').map(r => r.route), value: from.route }),
+    field('route', 'Ruta o tramo', 'ref', { hint: 'Use el mismo código que los demás. Ejemplo: RUTA-DEMO-1.', list: all('routes').map(r => r.route), value: from.route, test: INVENTED }),
     field('status', '¿Cómo está?', 'select', { options: options(ROUTE), value: from.status }),
-    field('source', '¿Cómo lo sabe?', 'text', { hint: 'Ejemplo: pasé por ahí, aviso municipal.', private: true, value: from.source }),
+    field('source', '¿Cómo lo sabe?', 'text', { hint: 'Ejemplo: pasé por ahí, me avisaron por radio. Se va a mostrar como dato sin verificar.', private: true, value: from.source }),
     field('notes', 'Detalles', 'area', { optional: true, private: true, value: from.notes })],
   save: v => saveLocal('route.report', { route: v.route, status: v.status, source: v.source, notes: v.notes || '' }, null, () => '#/rutas') })];
 }
@@ -981,7 +982,7 @@ const DO = {
     field('method', '¿Cómo lo comprobó?', 'area', { hint: 'Ejemplo: llamada de vuelta al sitio.', private: true })],
   payload: v => ({ request_id: r.id, source_checked: v.source_checked, location_checked: v.location_checked, quantity_checked: v.quantity_checked, urgency_checked: v.urgency_checked, method: v.method, lines: r.lines.map(l => ({ line_id: l.line_id, verified_base: v['v-' + l.line_id] })) }), then: '#/pedidos/' + r.id, done: 'Pedido verificado.' })],
   'request.assign_owner': r => [para('Responsable actual: ' + r.owner), run({ fields: [field('owner', 'Nuevo responsable', 'select', { options: all('users').map(u => [u.username, `${u.username} (${u.roles.map(x => ROLE[x]).join(', ')})`]) })], payload: v => ({ request_id: r.id, owner: v.owner }), then: '#/pedidos/' + r.id })],
-  'site.create': () => [null, run({ fields: [field('id', 'Código del sitio', 'id', { hint: 'Ejemplo: SITIO-C.' }), field('name', 'Nombre del sitio', 'text', { private: true }), field('district', 'Distrito')], payload: v => v, then: r => '#/sitios/' + enc(r.id), done: 'Sitio agregado. Falta verificar dónde está y cómo funciona.' })],
+  'site.create': () => [null, run({ fields: [field('id', 'Código del sitio', 'id', { hint: 'Ejemplo: SITIO-C.' }), field('name', 'Nombre del sitio', 'text', { hint: 'Ejemplo: Refugio Ficticio Ceibo.', test: INVENTED }), field('district', 'Distrito', 'text', { hint: 'Ejemplo: Distrito Demo Este.', test: INVENTED })], payload: v => v, then: r => '#/sitios/' + enc(r.id), done: 'Sitio agregado. Falta verificar dónde está y cómo funciona.' })],
   'site.set_authorization': s => [[para(`${s.name}. Hoy figura: `, strong(MUNICIPAL[s.municipal_status])), hint('La fecha, la hora y su usuario quedan registrados.')], run({ fields: [field('status', '¿La municipalidad habilitó el sitio?', 'select', { options: options(MUNICIPAL) }), field('source', 'Fuente', 'text', { hint: 'Resolución, nota u oficina consultada.', private: true })], payload: v => ({ shelter_id: s.id, ...v }), then: '#/sitios/' + enc(s.id) })],
   'item.create': () => [null, command => {
     const packs = Object.keys(UNIT).filter(u => UNIT[u][0] === 'PACK');
@@ -990,12 +991,12 @@ const DO = {
       field('contents', 'Contenido', 'area', { optional: true, hint: 'Obligatorio si es un kit: detalle qué trae y cuánto.' })],
     payload: v => ({ id: v.id, name: v.name, category: v.category, base_unit: v.base_unit, contents: v.contents || '', packs: Object.fromEntries(packs.filter(u => v['pack-' + u]).map(u => [u, v['pack-' + u]])) }), then: has('ADMIN') ? '#/config' : '#/existencias' });
   }],
-  'organization.create': () => [null, run({ fields: [field('id', 'Código', 'id', { hint: 'Ejemplo: ORG-02.' }), field('name', 'Nombre de la organización'), field('is_sen', 'Es la SEN', 'check', { hint: 'Sus materiales de refugio solo van a sitios habilitados por la municipalidad.' })], payload: v => v, then: '#/config' })],
+  'organization.create': () => [null, run({ fields: [field('id', 'Código', 'id', { hint: 'Ejemplo: ORG-02.' }), field('name', 'Nombre de la organización', 'text', { hint: 'Ejemplo: Comedor Ficticio Sur.', test: INVENTED }), field('is_sen', 'Es la SEN', 'check', { hint: 'Sus materiales de refugio solo van a sitios habilitados por la municipalidad.' })], payload: v => v, then: '#/config' })],
   'vehicle.create': () => [null, run({ fields: [field('id', 'Código', 'id', { hint: 'Ejemplo: CAMION-2.' }), field('label', 'Cómo lo llaman', 'ref'), field('mode', 'Tipo', 'select', { options: options(MODE) }), field('lent_by_org_id', 'Quién lo presta', 'select', { optional: true, blank: 'Es propio', options: all('organizations').map(o => [o.id, o.name]) })], payload: v => v, then: has('ADMIN') ? '#/config' : '#/vehiculos' })],
   'vehicle.set_status': v => [para(`${v.label}: ${VEHICLE[v.state]}`), run({ fields: [field('state', 'Nuevo estado', 'select', { options: v.state === 'OUT_OF_SERVICE' ? [['AVAILABLE', VEHICLE.AVAILABLE]] : [['OUT_OF_SERVICE', VEHICLE.OUT_OF_SERVICE]] }), reason()], payload: x => ({ id: v.id, state: x.state, reason: x.reason }), then: '#/vehiculos' })],
   'lot.receive': () => [null, command => {
     const it = field('item_id', 'Artículo', 'select', { options: all('items').map(i => [i.id, i.name]), onchange: () => q.setItem() }), q = quantity(() => find('items', it.input.value));
-    return online(command, { fields: [it, q, field('supplied_by_org_id', '¿Quién lo entregó?', 'select', { options: all('organizations').map(o => [o.id, o.name]) }), field('warehouse', 'Depósito', 'ref', { hint: 'Ejemplo: DEP-1.', list: [...new Set(all('lots').map(l => l.warehouse))] }), field('source_document', 'Número de remisión o comprobante', 'ref', { private: true }), field('expires_on', 'Vencimiento', 'date', { optional: true })], payload: v => v, then: r => '#/existencias/' + r.id, done: 'Mercadería recibida.' });
+    return online(command, { fields: [it, q, field('supplied_by_org_id', '¿Quién lo entregó?', 'select', { options: all('organizations').map(o => [o.id, o.name]) }), field('warehouse', 'Depósito', 'ref', { hint: 'Ejemplo: DEP-DEMO-1.', list: [...new Set(all('lots').map(l => l.warehouse))], test: INVENTED }), field('source_document', 'Número de remisión o comprobante', 'ref', { private: true }), field('expires_on', 'Vencimiento', 'date', { optional: true })], payload: v => v, then: r => '#/existencias/' + r.id, done: 'Mercadería recibida.' });
   }],
   'lot.adjust': l => { const it = item(l.item_id); return [[para(strong(it.name)), lotFacts(l)], run({ fields: [field('counted', `Cantidad contada, en ${inUnits(it)}`, 'amount', { item: it, hint: 'Todo lo que hay en el depósito, también lo reservado.' }), reason('¿Por qué hay diferencia?')], payload: v => ({ lot_id: l.id, counted_base: v.counted, reason: v.reason }), then: '#/existencias/' + l.id })]; },
   'lot.set_status': l => [para(strong(item(l.item_id).name), ` · hoy: ${LOT[l.state]}`), run({ fields: [field('state', 'Nuevo estado', 'select', { options: { AVAILABLE: ['QUARANTINED', 'UNAVAILABLE'], QUARANTINED: ['AVAILABLE', 'UNAVAILABLE'], UNAVAILABLE: ['AVAILABLE'] }[l.state].map(s => [s, LOT[s]]) }), reason()], payload: v => ({ id: l.id, state: v.state, reason: v.reason }), then: '#/existencias/' + l.id })],
@@ -1014,7 +1015,7 @@ const DO = {
     const checks = ready.map(a => field('a-' + a.id, `${item(a.item_id).name}: ${base(a.base_amount, item(a.item_id))}`, 'check', { value: true }));
     return [[para(strong(site.name), ' · ', siteCheckText(site)), !freshSite(site) && note(`Antes de autorizarlo hará falta verificar el sitio (últimas ${policy().site_check_hours} horas).`, 'warn'), !vehicles.length && note('No hay vehículos disponibles.', 'bad')],
       command => ready.length ? online(command, { fields: [h('h2', null, 'Qué se lleva'), checks, rule(out => checks[0].fail(ready.some(a => out['a-' + a.id]) ? null : 'Elija al menos una.')),
-        field('vehicle_id', 'Vehículo', 'select', { options: vehicles.map(v => [v.id, `${v.label} (${MODE[v.mode]})`]) }), field('operator', 'Responsable del viaje', 'select', { options: all('users').filter(u => u.roles.includes('FIELD')).map(u => [u.username, u.username]) }), field('route', 'Ruta', 'ref', { hint: 'Ejemplo: RUTA-DEMO-1.', list: all('routes').map(r => r.route) })],
+        field('vehicle_id', 'Vehículo', 'select', { options: vehicles.map(v => [v.id, `${v.label} (${MODE[v.mode]})`]) }), field('operator', 'Responsable del viaje', 'select', { options: all('users').filter(u => u.roles.includes('FIELD')).map(u => [u.username, u.username]) }), field('route', 'Ruta', 'ref', { hint: 'Ejemplo: RUTA-DEMO-1.', list: all('routes').map(r => r.route), test: INVENTED })],
       payload: v => ({ shelter_id: site.id, allocation_ids: ready.filter(a => v['a-' + a.id]).map(a => a.id), vehicle_id: v.vehicle_id, operator: v.operator, route: v.route }), then: r => '#/despachos/' + r.id, done: 'Despacho planificado. Falta que otra persona lo autorice.' }) : note('No hay asignaciones autorizadas para este sitio.', 'warn')];
   },
   'dispatch.authorize': d => {
@@ -1022,9 +1023,9 @@ const DO = {
     const accept = field('accept', 'Acepto la incertidumbre', 'check', { hint: 'No hay informes recientes y coincidentes de paso. Confirmé la ruta por mi cuenta y me hago responsable de esta decisión.', test: v => accept.node.hidden || v ? null : 'Para autorizar hace falta aceptarla de forma expresa.' });
     accept.node.hidden = assessment === 'REPORTED_PASSABLE';
     return [[dispatchHead(d), h('ul', { cls: 'log' }, loadText(d).map(t => h('li', null, t))), section('Sitio', para(siteCheckText(find('sites', d.shelter_id)))),
-      section('Ruta ' + d.route, para(strong(ASSESS[assessment])), info && h('ul', { cls: 'log' }, [...info.reports].reverse().slice(0, 5).map(x => h('li', null, `${ROUTE[x.status]} · ${ago(x.observed_at)} · ${x.source}`))), hint(ROUTE_NOTE)), stops.map(s => note(s, 'bad'))],
+      section('Ruta ' + d.route, para(strong(ASSESS[assessment]), info && info.reports.length ? ` · ${reporters(info)}` : ''), ROUTE_NOTE(), info && h('ul', { cls: 'log' }, [...info.reports].reverse().slice(0, 5).map(routeReport))), stops.map(s => note(s, 'bad'))],
     command => assessment === 'REPORTED_CLOSED' ? note('No se puede autorizar por esta ruta. Cancele el despacho y planifique otro por una ruta distinta.', 'bad')
-      : online(command, { fields: [field('route_basis', '¿En qué se basa para aceptar la ruta?', 'area', { hint: 'Ejemplo: quién confirmó el paso (el cargo) y cuándo.', private: true }), accept], refused: e => { if (e.code === 'ROUTE_UNCERTAIN') accept.node.hidden = false; },
+      : online(command, { fields: [field('route_basis', '¿En qué se basa para aceptar la ruta?', 'area', { hint: 'Los informes de arriba no alcanzan. Ejemplo: a quién consultó usted (el cargo) y cuándo.', private: true }), accept], refused: e => { if (e.code === 'ROUTE_UNCERTAIN') accept.node.hidden = false; },
         payload: v => ({ dispatch_id: d.id, route_basis: v.route_basis, accept_uncertain_route: !accept.node.hidden && v.accept }), then: '#/despachos/' + d.id, done: 'Despacho autorizado.' })];
   },
   'dispatch.cancel': d => simple(d.id, '#/despachos/' + d.id, [dispatchHead(d), note('La mercadería sigue reservada y el vehículo queda libre.')]),
@@ -1074,7 +1075,7 @@ const NAV = [
   ['#/informe', 'Informe', 'nav-report', () => can('read.report')], ['#/config', 'Configuración', 'nav-setup', () => has('ADMIN') || can('vehicle.create')],
 ];
 function frame() {
-  $('brand').replaceChildren(strong('Ayuda por inundaciones'), !S.snap || policy().synthetic_only ? h('span', { cls: 'synthetic', test: 'synthetic' }, 'DATOS SINTÉTICOS') : '', S.me ? h('span', { cls: 'who' }, S.me.username, ' ', h('a', { href: '#/salir', test: 'logout' }, 'Salir')) : '');
+  $('brand').replaceChildren(strong('Ayuda por inundaciones'), h('span', { cls: 'synthetic', test: 'synthetic' }, 'PROTOTIPO · SOLO DATOS INVENTADOS'), S.me ? h('span', { cls: 'who' }, S.me.username, ' ', h('a', { href: '#/salir', test: 'logout' }, 'Salir')) : '');
   const here = '#/' + (location.hash.split('/')[1] || ''), nav = $('nav'), at = nav.scrollLeft;
   nav.hidden = !S.me;
   nav.replaceChildren(...(S.me ? NAV.filter(n => n[3]()) : []).map(([href, text, test]) => h('a', { href, test, 'aria-current': href === here && 'page' }, text)));

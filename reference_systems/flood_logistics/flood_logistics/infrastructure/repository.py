@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 from flood_logistics.domain.errors import DomainError, NotFound
-from flood_logistics.domain.models import RECORD_TYPES, Provenance, Record, ReliefRequest
+from flood_logistics.domain.models import RECORD_TYPES, Record, ReliefRequest
 from flood_logistics.domain.states import check_transition
 from flood_logistics.domain.units import from_milli, to_milli
 from flood_logistics.infrastructure import audit
@@ -20,9 +20,9 @@ PARENT_FIELDS = {"Allocation": "request_id", "InventoryLot": "source_document", 
 
 class Repository:
     def __init__(self, tx: Transaction, now: datetime, actor: str = "", roles: str = "", command: str = "",
-                 context: Optional[Dict[str, Any]] = None, provenance: Provenance = Provenance.SYNTHETIC):
+                 context: Optional[Dict[str, Any]] = None):
         self.tx, self.now, self.actor, self.roles, self.command = tx, now, actor, roles, command
-        self.context, self.provenance = context or {}, provenance
+        self.context = context or {}
         self._read_only: Dict[Tuple[str, int], ReliefRequest] = {}
 
     # Reading
@@ -58,8 +58,6 @@ class Repository:
     def add(self, record: T, **details: Any) -> T:
         if self.find(type(record), record.id):
             raise DomainError("ALREADY_EXISTS", f"Ya existe {record.KIND} {record.id}.")
-        if "provenance" not in record.model_fields_set:
-            record.provenance = self.provenance
         record.created_by, record.created_at = self.actor, self.now
         self._write(record, "", details)
         return record

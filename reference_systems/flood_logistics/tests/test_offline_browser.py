@@ -278,6 +278,69 @@ class OfflineBrowser(unittest.TestCase):
         device.status(pending=0)
         self.assertEqual(len(self.stored("requests")), 1)
 
+    def test_two_devices_with_an_interrupted_connection_end_in_agreement(self):
+        """Answers are lost, the server dies in the middle, and both devices worked on the same records offline."""
+        request = self.run_as("carga", "request.create", **WorkflowCase.request_payload())["id"]
+        first, second = self.device("carga"), self.device("verifica")
+        for device in (first, second):
+            device.hook("nav-requests").click()
+            expect(device.hook(f"request-{request}")).to_be_visible(timeout=WAIT)
+            device.context.set_offline(True)
+            device.status(online="false")
+        for device, amount, name in ((first, 51, "A"), (second, 72, "B")):
+            device.edit_request(request, amount)
+            for number in range(3):
+                device.new_request(10 + number, f"LISTA-{name}{number}")
+            device.status(pending=4)
+
+        # The first device reaches the server, but no answer comes back. Then it loses signal again.
+        lost: List[int] = []
+
+        def lose(route: Any) -> None:
+            lost.append(route.fetch().status)
+            route.abort("connectionreset")
+        first.context.route("**/api/sync", lose)
+        first.context.set_offline(False)
+        first.send()
+        first.page.wait_for_timeout(1500)
+        first.context.set_offline(True)
+        first.context.unroute("**/api/sync")
+        self.assertIn(200, lost)
+        first.status(pending=4)
+        self.assertEqual(self.amount(request), 51)
+
+        # The second device's signal comes and goes while the server is killed and started again.
+        self.server.kill()
+        second.context.set_offline(False)
+        second.send()
+        second.page.wait_for_timeout(500)
+        second.status(pending=4)
+        second.context.set_offline(True)
+        self.server.start()
+        for device in (second, first):
+            device.context.set_offline(False)
+            device.send()
+        first.status(pending=0, attention=0)
+        second.status(pending=0, attention=1)
+
+        second.entries("request.update", "CONFLICT")
+        self.assertEqual(self.amount(request), 51, "nothing is overwritten")
+        conflicts = self.stored("conflicts")
+        self.assertEqual([(c["server_copy"]["lines"][0]["amount"], c["device_copy"]["lines"][0]["amount"]) for c in conflicts], [("51", "72")])
+        self.assertEqual(sorted(r["source_reference"] for r in self.stored("requests")),
+                         ["LISTA-01", "LISTA-A0", "LISTA-A1", "LISTA-A2", "LISTA-B0", "LISTA-B1", "LISTA-B2"], "each entry once")
+
+    def test_route_reports_are_shown_as_unverified(self):
+        self.run_as("campo", "route.report", route="RUTA-DEMO-1", status="PASSABLE", source="Ministerio (ficticio), informe oficial")
+        device = self.device("coordina")
+        device.page.goto(self.server.url + "/#/rutas/RUTA-DEMO-1")
+        reports = device.hook("route-report")
+        expect(reports).to_have_count(2, timeout=WAIT)
+        for number in range(2):
+            expect(reports.nth(number)).to_contain_text("Sin verificar")
+            expect(reports.nth(number)).to_contain_text("Fuente que declaró")
+        expect(device.page.locator("main")).to_contain_text("No prueba que el informe sea oficial")
+
     def test_expired_session_loses_nothing(self):
         device = self.device("carga")
         device.context.set_offline(True)

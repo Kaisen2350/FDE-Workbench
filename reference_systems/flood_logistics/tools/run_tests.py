@@ -46,4 +46,4 @@ if __name__ == "__main__":
             if code:
                 print(output)
     print(f"{total - skipped} tests run, {skipped} skipped, {failed} of {len(wanted)} classes failed")
-    sys.exit(1 if failed or not total else 0)
+    sys.exit(1 if failed or total == skipped else 0)

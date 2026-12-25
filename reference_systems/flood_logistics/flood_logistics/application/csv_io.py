@@ -9,11 +9,10 @@ from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
 from pydantic import ValidationError
 
-from flood_logistics.application import handlers
+from flood_logistics.application import handlers, synthetic_gate
 from flood_logistics.application.commands import PAYLOADS, Operation
 from flood_logistics.application.service import Actor, Service, readable
 from flood_logistics.domain.errors import DomainError, NotAuthorized
-from flood_logistics.domain.models import Provenance
 from flood_logistics.domain.roles import allowed
 from flood_logistics.infrastructure import audit
 from flood_logistics.infrastructure.repository import Repository
@@ -60,12 +59,11 @@ def _rows(kind: str, text: str) -> List[Tuple[int, Dict[str, str]]]:
     return rows
 
 
-def _payload(kind: str, row: Dict[str, Any], provenance: str) -> Dict[str, Any]:
+def _payload(kind: str, row: Dict[str, Any]) -> Dict[str, Any]:
     if None in row or None in row.values():
         raise DomainError("WRONG_COLUMNS", "La fila no tiene la cantidad de columnas esperada.")
     data: Dict[str, Any] = {k: v.strip() for k, v in row.items() if v.strip()}
     data["amount"] = parse_amount(data.get("amount", ""))
-    data["provenance"] = provenance
     for field in ("expires_on", "needed_by"):
         if field in data:
             data[field] = parse_date(data[field])
@@ -80,7 +78,6 @@ def import_csv(service: Service, actor: Actor, kind: str, text: str, commit: boo
         raise DomainError("NOT_FOUND", "Tipo de importación desconocido.")
     if not allowed(actor.roles, f"import.{kind}"):
         raise NotAuthorized()
-    provenance = Provenance.SYNTHETIC if service.policy.synthetic_only else Provenance.CUSTOMER_PROVIDED
     rows, command, now = _rows(kind, text), COMMANDS[kind], service.clock()
     roles = ",".join(sorted(r.value for r in actor.roles))
     file_hash = audit.digest(text)
@@ -92,13 +89,14 @@ def import_csv(service: Service, actor: Actor, kind: str, text: str, commit: boo
 
     try:
         with service.db.transaction() as tx:
-            repo = Repository(tx, now, actor.username, roles, f"import.{kind}", {"file_sha256": file_hash}, provenance)
+            repo = Repository(tx, now, actor.username, roles, f"import.{kind}", {"file_sha256": file_hash})
             if repo.processed(f"csv-{kind}-{file_hash}"):
                 raise DomainError("FILE_ALREADY_IMPORTED", "Este archivo ya fue importado.")
             for number, row in rows:
                 op = Operation(op_id=audit.digest(f"{file_hash}:{number}"), command=command, payload={})
                 try:
-                    data = PAYLOADS[command].model_validate(_payload(kind, row, provenance.value))
+                    data = PAYLOADS[command].model_validate(_payload(kind, row))
+                    synthetic_gate.check_payload(command, data)
                     result = handlers.HANDLERS[command](handlers.Context(repo, actor, service.policy, now, now, op), data)
                     created.append(result["id"])
                 except ValidationError as error:

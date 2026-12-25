@@ -357,7 +357,7 @@ class Concurrency(Case):
     def test_queue_entry_without_its_author_or_time_is_refused(self):
         """Without them the server credits whoever is logged in, and takes an old observation as made now."""
         for field in ("captured_by", "captured_at"):
-            op = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio"}, "status": "OPEN", "source": "Visita"})
+            op = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio ficticio"}, "status": "OPEN", "source": "Visita"})
             del op[field]
             with self.subTest(field):
                 self.assertEqual(self.sync("campo", op)[0]["outcome"], "REJECTED")
@@ -430,7 +430,7 @@ class Authorization(Case):
         dispatch = self.in_transit(allocation)
         both = Actor("demo-campo2", frozenset({Role.FIELD, Role.INTAKE}))
         with self.assertRaises(DomainError) as caught:
-            self.service.run(both, "delivery.report", self.delivery(dispatch, allocation, 800))
+            self.service.run(both, "delivery.report", self.delivery(dispatch, allocation, 800), base_version=1)
         self.assertEqual(caught.exception.code, "NOT_YOUR_DISPATCH")
 
     def test_two_people_for_dispatch_and_delivery(self):
@@ -443,7 +443,7 @@ class Authorization(Case):
         self.run_as("autoriza", "dispatch.authorize", dispatch_id=dispatch, route_basis="x")
         self.run_as("campo", "dispatch.depart", dispatch_id=dispatch)
         reporter = Actor("demo-campo", frozenset({Role.FIELD, Role.VERIFIER}))
-        confirmation = self.service.run(reporter, "delivery.report", self.delivery(dispatch, allocation, 800))["id"]
+        confirmation = self.service.run(reporter, "delivery.report", self.delivery(dispatch, allocation, 800), base_version=3)["id"]
         with self.assertRaises(DomainError) as caught:
             self.service.run(reporter, "delivery.verify", {"confirmation_id": confirmation, "lines": [{"allocation_id": allocation, "received": 800}]})
         self.assertEqual(caught.exception.code, "SAME_PERSON")
@@ -461,7 +461,7 @@ class StateMachines(Case):
             self.refused("INVALID_TRANSITION", "verifica", command, **extra)
         proposed = self.propose(request)
         self.refused("ALLOCATION_NOT_READY", "coordina", "dispatch.plan", shelter_id="SITIO-A", allocation_ids=[proposed],
-                     vehicle_id="CAMION-1", operator="demo-campo", route="R1")
+                     vehicle_id="CAMION-1", operator="demo-campo", route="DEMO-R1")
         self.refused("INVALID_TRANSITION", "coordina", "allocation.release", id=proposed, reason="x")
         self.refused("STILL_ACTIVE", "coordina", "request.close_unmet", id=request, reason="x")
         self.run_as("autoriza", "allocation.authorize", allocation_id=proposed)
@@ -613,7 +613,7 @@ class Time(Case):
     def test_old_observation_does_not_make_a_site_fresh(self):
         dispatch = self.planned(self.allocated(self.verified_request()))
         self.clock.advance(hours=13)
-        late = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio"}, "status": "OPEN", "source": "Visita"})
+        late = self.operation("site.check", {"shelter_id": "SITIO-A", "location": {"description": "Predio ficticio"}, "status": "OPEN", "source": "Visita"})
         late["captured_at"] = (self.clock.now - timedelta(hours=12, seconds=1)).isoformat()
         self.sync("campo", late)
         self.refused("SITE_CHECK_STALE", "autoriza", "dispatch.authorize", dispatch_id=dispatch, route_basis="x", accept_uncertain_route=True)
@@ -713,21 +713,21 @@ class Csv(Case):
         return client.post(f"/api/import/{kind}", params={"commit": commit}, content=text.encode())
 
     def test_quotes_marks_and_columns(self):
-        row = 'ARROZ,DEP-1,ORG-DEMO,"12,5",kg,,REM-200'
+        row = 'ARROZ,DEP-DEMO-1,ORG-DEMO,"12,5",kg,,REM-200'
         self.assertEqual(self.send("lots", f"\ufeff{self.LOTS}\r\n{row}\r\n").json()["imported"], 1)
         for text in (self.LOTS, "", "\ufeff", f"{self.LOTS},extra\n{row},1", self.LOTS.replace(",unit", "") + "\nx", "item_id\nx"):
             self.assertEqual(self.send("lots", text).status_code, 409, text[:40])
-        many = self.LOTS + "\n" + "\n".join(f"ARROZ,DEP-1,ORG-DEMO,1,kg,,REM-X{n}" for n in range(2001))
+        many = self.LOTS + "\n" + "\n".join(f"ARROZ,DEP-DEMO-1,ORG-DEMO,1,kg,,REM-X{n}" for n in range(2001))
         self.assertEqual(self.send("lots", many).json()["code"], "WRONG_SIZE")
-        for bad in (row + ",mas", "ARROZ,DEP-1", 'ARROZ,"DEP-1,ORG-DEMO,1,kg,,REM-1', "ARROZ,DEP-1,ORG-DEMO,=1+1,kg,,REM-1",
-                    "ARROZ,DEP-1,ORG-DEMO,1e3,kg,,REM-1", "ARROZ,DEP-1,ORG-DEMO,1,kg,30/02/2027,REM-1", "=cmd,DEP-1,ORG-DEMO,1,kg,,REM-1"):
+        for bad in (row + ",mas", "ARROZ,DEP-DEMO-1", 'ARROZ,"DEP-DEMO-1,ORG-DEMO,1,kg,,REM-1', "ARROZ,DEP-DEMO-1,ORG-DEMO,=1+1,kg,,REM-1",
+                    "ARROZ,DEP-DEMO-1,ORG-DEMO,1e3,kg,,REM-1", "ARROZ,DEP-DEMO-1,ORG-DEMO,1,kg,30/02/2027,REM-1", "=cmd,DEP-DEMO-1,ORG-DEMO,1,kg,,REM-1"):
             answer = self.send("lots", f"{self.LOTS}\n{bad}\n")
             self.assertEqual((answer.status_code, answer.json()["ready"], answer.json()["imported"]), (200, False, 0), bad)
 
     def test_unreadable_files_are_refused(self):
-        row = "ARROZ,DEP-1,ORG-DEMO,1,kg,,REM-1"
+        row = "ARROZ,DEP-DEMO-1,ORG-DEMO,1,kg,,REM-1"
         for label, text in (("old Mac line ends", f"{self.LOTS}\r{row}\r"), ("a huge cell", f"{self.LOTS}\nARROZ,{'x' * 140_000},ORG-DEMO,1,kg,,R"),
-                            ("stray return", f"{self.LOTS}\nARR\rOZ,DEP-1,ORG-DEMO,1,kg,,REM-1\n")):
+                            ("stray return", f"{self.LOTS}\nARR\rOZ,DEP-DEMO-1,ORG-DEMO,1,kg,,REM-1\n")):
             with self.subTest(label):
                 self.assertLess(self.send("lots", text).status_code, 500)
 
@@ -740,7 +740,7 @@ class Csv(Case):
         self.assertEqual(self.everything_stored().count("request.create"), before.count("request.create"))
 
     def test_row_numbers_match_the_file(self):
-        answer = self.send("lots", f"{self.LOTS}\nARROZ,DEP-1,ORG-DEMO,1,kg,,REM-1\n\n\nARROZ,DEP-1,ORG-DEMO,mal,kg,,REM-2\n").json()
+        answer = self.send("lots", f"{self.LOTS}\nARROZ,DEP-DEMO-1,ORG-DEMO,1,kg,,REM-1\n\n\nARROZ,DEP-DEMO-1,ORG-DEMO,mal,kg,,REM-2\n").json()
         self.assertEqual([e["row"] for e in answer["errors"]], [5], "the person looks for this row in the spreadsheet")
 
     def test_export_cells_cannot_be_formulas(self):
@@ -770,7 +770,7 @@ class PersonalData(Case):
             ("verifica", "site.check", {"shelter_id": "SITIO-A", "location": {"description": "x"}, "status": "OPEN", "source": mark}),
             ("verifica", "site.set_authorization", {"shelter_id": "SITIO-A", "status": "ENABLED", "source": mark}),
             ("verifica", "route.report", {"route": mark, "status": "PASSABLE", "source": "x"}),
-            ("verifica", "route.report", {"route": "R1", "status": "PASSABLE", "source": "x", "notes": mark}),
+            ("verifica", "route.report", {"route": "DEMO-R1", "status": "PASSABLE", "source": "x", "notes": mark}),
             ("deposito", "lot.adjust", {"lot_id": self.lots["rice"], "counted_base": 5, "reason": mark}),
             ("campo", "delivery.add_evidence", {"confirmation_id": confirmation, "kind": "DOCUMENT", "reference": "x", "description": mark}),
             ("campo", "delivery.report", {**self.delivery(dispatch, allocation, 1), "receiver_ref": mark}),

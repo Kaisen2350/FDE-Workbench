@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from flood_logistics.application import queries
+from flood_logistics.application.commands import NEEDS_BASE
 from flood_logistics.application.service import Service
 from flood_logistics.domain.errors import DomainError
 from flood_logistics.domain.policies import Policy
@@ -57,7 +58,18 @@ class WorkflowCase(unittest.TestCase):
     # Shortcuts
 
     def run_as(self, who: str, command: str, payload: Optional[Dict[str, Any]] = None, **fields: Any) -> Dict[str, Any]:
-        return self.service.run(actor(f"demo-{who}"), command, payload or fields)
+        payload = payload or fields
+        return self.service.run(actor(f"demo-{who}"), command, payload, base_version=self.on_screen(command, payload))
+
+    def on_screen(self, command: str, payload: Dict[str, Any]) -> Optional[int]:
+        """The version a device that has just refreshed would send."""
+        if command not in NEEDS_BASE:
+            return None
+        table, key = {"request.update": ("requests", "request_id"), "site.check": ("shelters", "shelter_id"),
+                      "delivery.report": ("dispatches", "dispatch_id")}[command]
+        with self.db.reading() as tx:
+            row = tx.one(f"SELECT version FROM {table} WHERE id = ?", (payload.get(key),))
+        return row[0] if row else 1
 
     def refused(self, code: str, who: str, command: str, **payload: Any) -> DomainError:
         with self.assertRaises(DomainError) as caught:
@@ -78,7 +90,7 @@ class WorkflowCase(unittest.TestCase):
         return Decimal(self.find("lots", self.lots[lot])["free"])
 
     def operation(self, command: str, payload: Dict[str, Any], who: str = "campo", device: str = "tel-1", **extra: Any) -> Dict[str, Any]:
-        return {"op_id": str(uuid.uuid4()), "command": command, "payload": payload, "captured_by": f"demo-{who}",
+        return {"op_id": str(uuid.uuid4()), "command": command, "payload": payload, "base_version": self.on_screen(command, payload), "captured_by": f"demo-{who}",
                 "captured_at": self.clock().isoformat(), "device_id": device, **extra}
 
     def sync(self, who: str, *operations: Dict[str, Any]) -> list:
