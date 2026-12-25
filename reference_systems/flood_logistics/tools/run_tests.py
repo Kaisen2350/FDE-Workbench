@@ -1,6 +1,7 @@
 """Run every test class in its own process, a few at a time. Same tests as unittest discover, sooner."""
 
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -33,14 +34,16 @@ if __name__ == "__main__":
     # On PostgreSQL every test resets one shared schema, so the classes take turns.
     workers = 1 if os.environ.get("FLOOD_TEST_POSTGRES") else 3
     wanted = [n for n in classes() if not sys.argv[1:] or any(w in n for w in sys.argv[1:])]
-    failed = total = 0
+    failed = total = skipped = 0
     with ThreadPoolExecutor(workers) as pool:
         for name, code, output in pool.map(run, wanted):
             count = next((int(x.split()[1]) for x in output.splitlines() if x.startswith("Ran ")), 0)
+            left_out = sum(int(n) for n in re.findall(r"skipped=(\d+)", output))
             total += count
+            skipped += left_out
             failed += code != 0
-            print(f"{'FAIL' if code else 'ok  '} {name} ({count})")
+            print(f"{'FAIL' if code else 'ok  '} {name} ({count})" + (f", {left_out} SKIPPED" if left_out else ""))
             if code:
                 print(output)
-    print(f"{total} tests, {failed} of {len(wanted)} classes failed")
+    print(f"{total - skipped} tests run, {skipped} skipped, {failed} of {len(wanted)} classes failed")
     sys.exit(1 if failed or not total else 0)

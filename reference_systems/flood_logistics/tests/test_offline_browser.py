@@ -1,5 +1,6 @@
 """Offline work in a real browser against a real server. Uses only the test hooks in OFFLINE_SYNC_CONTRACT.md."""
 
+import os
 import re
 import tempfile
 import unittest
@@ -16,13 +17,14 @@ from flood_logistics.synthetic import actor, seed_reference
 from tests.browser_support import APP, ServerProcess
 from tests.support import PASSWORD, WorkflowCase
 
-CHROME = "/usr/bin/google-chrome"
-OPTIONS: Dict[str, Any] = {"executable_path": CHROME, "args": ["--no-sandbox"], "headless": True}
+# FLOOD_TEST_BROWSER is the path of a Chrome or Edge program. Without it: Chrome on Linux, else the one Playwright installed.
+BROWSER = os.environ.get("FLOOD_TEST_BROWSER") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
+OPTIONS: Dict[str, Any] = {"executable_path": BROWSER, "args": ["--no-sandbox"], "headless": True}
 WAIT = 10_000  # milliseconds
 
 try:
     from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
-    MISSING = "" if Path(CHROME).exists() else f"Chrome is not installed at {CHROME}"
+    MISSING = ""
 except ImportError:
     MISSING = "Playwright is not installed: pip install -r requirements-dev.txt"
 
