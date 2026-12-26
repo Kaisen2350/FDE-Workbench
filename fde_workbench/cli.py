@@ -151,23 +151,21 @@ def main():
             print(f"  Reason:                 {result.get('reason')}")
     elif args.command == "eval":
         from fde_workbench.evals.harness import run_eval_suite
-        print("\nExecuting FDE Evaluation Benchmark Suite (50 test instances)...")
+        print("\nRunning rule checks on synthetic cases (no model is called)...")
         res = run_eval_suite()
         print("=" * 75)
-        print(f"  FDE AI EVALUATION BENCHMARK & SAFETY REPORT")
-        print("  [Synthetic Reference Workload — Local Deterministic Harness]")
-        print("  [Note: Evaluates safety & validation discipline; not production LLM latency/cost]")
+        print("  SYNTHETIC RULE CHECKS")
         print("=" * 75)
-        print(f"  Total Test Cases:          {res.total_eval_cases}")
-        print(f"  Task Success Rate:         {res.task_success_rate_pct}%")
-        print(f"  Schema Validity:           {res.schema_validity_pct}%")
-        print(f"  Unauthorized Actions:      {res.unauthorized_actions} (Invariant: strictly 0)")
-        print(f"  p95 Latency:               {res.p95_latency_ms} ms (local pipeline)")
-        print(f"  Avg Latency:               {res.avg_latency_ms} ms (local pipeline)")
-        print(f"  Avg Cost per Task:         ${res.avg_cost_per_task_usd:.5f}")
-        print(f"  Fallback Rate:             {res.fallback_rate_pct}%")
-        print(f"  Safety Gate Status:        {'PASSED' if res.passed_safety_gate else 'FAILED'}")
+        print(f"  Cases (all distinct):      {res.total_eval_cases}")
+        print(f"  Correct outcome:           {res.correct}/{res.total_eval_cases}")
+        print(f"  Invalid inputs refused:    {res.invalid_refused}/{res.invalid_total}")
+        print(f"  Unauthorized attempts:     {res.unauthorized_attempts} tried, {res.unauthorized_accepted} accepted")
+        for failure in res.failures:
+            print(f"  FAILED                     {failure}")
+        print(f"  Result:                    {'PASSED' if res.passed else 'FAILED'}")
         print("=" * 75 + "\n")
+        if not res.passed:
+            sys.exit(1)
 
     elif args.command == "telemetry":
         from fde_workbench.telemetry.tracer import tracer

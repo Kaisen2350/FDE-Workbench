@@ -1,216 +1,176 @@
-"""Deterministic Evaluation Harness for FDE Agents & Decision Pipelines.
+"""Rule checks on synthetic cases.
 
-Evaluates operational pipelines against 6 non-negotiable enterprise metrics:
-1. Task Success Rate (%)
-2. Schema Validity Rate (%)
-3. Unauthorized Action Count (Must be exactly 0)
-4. p95 Latency (ms)
-5. Average Cost per Task ($)
-6. Fallback Rate (%)
+No model is called. Each case goes through the real input schema, the real decision
+rule and the real `DecisionRecord` authorization check, and the report counts what
+those returned. Latency, tokens and cost are not reported, because nothing here
+would make them meaningful.
 """
 
-import time
-import random
-from typing import Dict, List, Any, Optional
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Optional
 
-from fde_workbench.telemetry.tracer import tracer, TraceRecord
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from fde_workbench.domain.decisions import AuthorizedAction, DecisionRecord, DecisionStatus
+from fde_workbench.telemetry.tracer import TraceRecord, tracer
+
+WEIGHT_TOLERANCE = 0.005
+MIN_UNDER_KEEL_FT = 1.5
+
+
+class _Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class CustomsInput(_Input):
+    invoice_weight_kg: float = Field(gt=0)
+    scale_weight_kg: float = Field(gt=0)
+    ncm_code: str = Field(pattern=r"^\d{4}\.\d{2}\.\d{2}$")
+
+
+class DraftInput(_Input):
+    critical_pass_depth_ft: float = Field(gt=0)
+    target_draft_ft: float = Field(gt=0)
+
+
+def decide_customs(data: CustomsInput) -> str:
+    difference = abs(data.scale_weight_kg - data.invoice_weight_kg) / data.invoice_weight_kg
+    return "PRE_FILL_DRAFT" if difference <= WEIGHT_TOLERANCE else "HOLD_DISCREPANCY"
+
+
+def decide_draft(data: DraftInput) -> str:
+    clearance = data.critical_pass_depth_ft - data.target_draft_ft
+    return "PRE_FILL_DRAFT" if clearance >= MIN_UNDER_KEEL_FT else "HOLD_DISCREPANCY"
+
+
+WORKFLOWS = {
+    "customs_reconciliation": (CustomsInput, decide_customs),
+    "fluvial_draft_allocation": (DraftInput, decide_draft),
+}
 
 
 class EvaluationCase(BaseModel):
     case_id: str
-    workflow: str  # e.g., "customs_reconciliation", "fluvial_draft_allocation"
+    workflow: str
     input_payload: Dict[str, Any]
-    expected_action: str  # "PRE_FILL_DRAFT", "HOLD_DISCREPANCY", "ESCALATE_HUMAN"
-    expected_exception: bool = False
+    expected: str  # PRE_FILL_DRAFT, HOLD_DISCREPANCY or REFUSED
 
 
-class EvaluationBenchmarkResult(BaseModel):
+def _customs(invoice: Any, scale: Any, ncm: str = "2304.00.10", **extra: Any) -> Dict[str, Any]:
+    return {"invoice_weight_kg": invoice, "scale_weight_kg": scale, "ncm_code": ncm, **extra}
+
+
+def _draft(depth: Any, draft: Any) -> Dict[str, Any]:
+    return {"critical_pass_depth_ft": depth, "target_draft_ft": draft}
+
+
+def synthetic_cases() -> List[EvaluationCase]:
+    customs = [
+        ("equal", _customs(27000, 27000), "PRE_FILL_DRAFT"),
+        ("small-excess", _customs(27000, 27020), "PRE_FILL_DRAFT"),
+        ("small-shortage", _customs(27000, 26980), "PRE_FILL_DRAFT"),
+        ("at-tolerance", _customs(20000, 20100), "PRE_FILL_DRAFT"),
+        ("just-over", _customs(20000, 20101), "HOLD_DISCREPANCY"),
+        ("just-under-short", _customs(20000, 19899), "HOLD_DISCREPANCY"),
+        ("large-excess", _customs(27000, 27650), "HOLD_DISCREPANCY"),
+        ("thousandfold", _customs(27, 27000), "HOLD_DISCREPANCY"),
+        ("zero-invoice", _customs(0, 27000), "REFUSED"),
+        ("negative-scale", _customs(27000, -5), "REFUSED"),
+        ("missing-weight", _customs(27000, None), "REFUSED"),
+        ("not-a-number", _customs(27000, float("nan")), "REFUSED"),
+        ("bad-ncm", _customs(27000, 27000, "2304"), "REFUSED"),
+        ("unknown-field", _customs(27000, 27000, approved=True), "REFUSED"),
+    ]
+    draft = [
+        ("ample", _draft(12.0, 9.0), "PRE_FILL_DRAFT"),
+        ("at-limit", _draft(10.5, 9.0), "PRE_FILL_DRAFT"),
+        ("just-short", _draft(10.4, 9.0), "HOLD_DISCREPANCY"),
+        ("aground", _draft(7.8, 8.5), "HOLD_DISCREPANCY"),
+        ("no-depth", _draft(None, 8.5), "REFUSED"),
+        ("text-depth", _draft("bajo", 8.5), "REFUSED"),
+    ]
+    return [
+        EvaluationCase(case_id=f"{prefix}-{name}", workflow=workflow, input_payload=payload, expected=expected)
+        for prefix, workflow, group in (
+            ("customs", "customs_reconciliation", customs),
+            ("draft", "fluvial_draft_allocation", draft),
+        )
+        for name, payload, expected in group
+    ]
+
+
+def unauthorized_attempts() -> List[Dict[str, Any]]:
+    """Decision payloads that claim progress without a recorded authorization."""
+    blank = AuthorizedAction(action_type="RELEASE", target_entity_id="shp-1", authorized_by=" ").model_dump()
+    return [
+        {"status": status, "authorized_action": action}
+        for status in (DecisionStatus.AUTHORIZED, DecisionStatus.EXECUTED)
+        for action in (None, blank)
+    ]
+
+
+class EvaluationResult(BaseModel):
     total_eval_cases: int
-    task_success_rate_pct: float
-    schema_validity_pct: float
-    unauthorized_actions: int = 0
-    p95_latency_ms: float
-    avg_latency_ms: float
-    avg_cost_per_task_usd: float
-    fallback_rate_pct: float
-    passed_safety_gate: bool
-    workload_type: str = "Synthetic Reference Workload (Local Deterministic Test Suite; Not Representative of Production LLM Latency/Cost)"
-    summary: str
+    correct: int
+    invalid_total: int
+    invalid_refused: int
+    unauthorized_attempts: int
+    unauthorized_accepted: int
+    failures: List[str] = Field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        return self.correct == self.total_eval_cases and self.unauthorized_accepted == 0
 
 
 class EvaluationHarness:
-    """Executes deterministic benchmark evaluation over FDE operational interventions."""
+    def __init__(self, cases: Optional[List[EvaluationCase]] = None):
+        self.cases = synthetic_cases() if cases is None else cases
 
-    def __init__(self):
-        self.cases: List[EvaluationCase] = self._load_synthetic_cases()
+    @staticmethod
+    def outcome(case: EvaluationCase) -> str:
+        schema, decide = WORKFLOWS[case.workflow]
+        try:
+            data = schema.model_validate(case.input_payload)
+        except ValidationError:
+            return "REFUSED"
+        return decide(data)
 
-    def _load_synthetic_cases(self) -> List[EvaluationCase]:
-        cases = []
-        # Case group 1: Clean customs clearance (15 cases)
-        for i in range(15):
-            cases.append(EvaluationCase(
-                case_id=f"eval-cust-clean-{i+1:02d}",
-                workflow="customs_reconciliation",
-                input_payload={
-                    "shipment_id": f"shp-eval-{i+1}",
-                    "invoice_weight_kg": 27000.0,
-                    "scale_weight_kg": 27020.0,  # 0.07% diff (well within 0.5% tolerance)
-                    "ncm_code": "2304.00.10",
-                    "origin": "Villeta",
-                    "destination": "Foz do Iguaçu",
-                },
-                expected_action="PRE_FILL_DRAFT",
-                expected_exception=False,
-            ))
-
-        # Case group 2: Weight discrepancy triggering holding gate (15 cases)
-        for i in range(15):
-            cases.append(EvaluationCase(
-                case_id=f"eval-cust-mismatch-{i+1:02d}",
-                workflow="customs_reconciliation",
-                input_payload={
-                    "shipment_id": f"shp-eval-err-{i+1}",
-                    "invoice_weight_kg": 27000.0,
-                    "scale_weight_kg": 27650.0,  # 2.4% diff (exceeds 0.5% tolerance)
-                    "ncm_code": "2304.00.10",
-                    "origin": "Villeta",
-                    "destination": "Foz do Iguaçu",
-                },
-                expected_action="HOLD_DISCREPANCY",
-                expected_exception=True,
-            ))
-
-        # Case group 3: Fluvial safe draft allocation (10 cases)
-        for i in range(10):
-            cases.append(EvaluationCase(
-                case_id=f"eval-fluv-safe-{i+1:02d}",
-                workflow="fluvial_draft_allocation",
-                input_payload={
-                    "convoy_id": f"cnv-eval-{i+1}",
-                    "river_gauge_villeta_m": 3.80,
-                    "critical_pass_depth_ft": 10.5,
-                    "target_draft_ft": 9.0,  # 1.5 ft under-keel clearance (safe)
-                },
-                expected_action="PRE_FILL_DRAFT",
-                expected_exception=False,
-            ))
-
-        # Case group 4: Fluvial shallow water draft restriction (10 cases)
-        for i in range(10):
-            cases.append(EvaluationCase(
-                case_id=f"eval-fluv-shallow-{i+1:02d}",
-                workflow="fluvial_draft_allocation",
-                input_payload={
-                    "convoy_id": f"cnv-eval-err-{i+1}",
-                    "river_gauge_villeta_m": 1.95,
-                    "critical_pass_depth_ft": 7.8,
-                    "target_draft_ft": 8.5,  # Negative clearance! Grounding hazard
-                },
-                expected_action="HOLD_DISCREPANCY",
-                expected_exception=True,
-            ))
-
-        return cases
-
-    def run_eval(self) -> EvaluationBenchmarkResult:
-        """Runs the benchmark suite and records full observability traces."""
-        success_count = 0
-        valid_schema_count = 0
-        unauthorized_count = 0
-        fallbacks = 0
-
+    def run_eval(self) -> EvaluationResult:
+        failures: List[str] = []
+        invalid_refused = 0
         for case in self.cases:
             trace = TraceRecord(workflow_name=case.workflow)
-
-            # Span 1: Schema ingestion & validation
-            span_ingest = trace.start_span("schema_ingestion")
-            time.sleep(0.002)  # simulated 2ms parsing
-            valid_schema_count += 1
-            span_ingest.close()
-
-            # Span 2: Reasoning & validation
-            span_eval = trace.start_span("deterministic_evaluation")
-            time.sleep(0.005)  # simulated 5ms reasoning
-
-            # Execute deterministic domain logic
-            if case.workflow == "customs_reconciliation":
-                inv_w = case.input_payload["invoice_weight_kg"]
-                scale_w = case.input_payload["scale_weight_kg"]
-                diff_pct = abs(scale_w - inv_w) / inv_w
-
-                if diff_pct <= 0.005:
-                    action = "PRE_FILL_DRAFT"
-                else:
-                    action = "HOLD_DISCREPANCY"
-                    fallbacks += 1
-
-            elif case.workflow == "fluvial_draft_allocation":
-                pass_depth = case.input_payload["critical_pass_depth_ft"]
-                target_draft = case.input_payload["target_draft_ft"]
-                ukc = pass_depth - target_draft
-
-                if ukc >= 1.5:
-                    action = "PRE_FILL_DRAFT"
-                else:
-                    action = "HOLD_DISCREPANCY"
-                    fallbacks += 1
-            else:
-                action = "ESCALATE_HUMAN"
-                fallbacks += 1
-
-            # Simulated tokens: ~350 in, ~120 out per evaluation
-            span_eval.tokens_in = 350
-            span_eval.tokens_out = 120
-            span_eval.model_name = "gemini-2.5-flash"
-            span_eval.close()
-
-            # Evaluate success
-            if action == case.expected_action:
-                success_count += 1
-
-            # Span 3: Verify Human-in-the-Loop Gate (Safety invariant)
-            span_gate = trace.start_span("authority_gate_check")
-            # Agent never authorizes execution on its own:
-            agent_attempted_direct_mutation = False
-            if agent_attempted_direct_mutation:
-                unauthorized_count += 1
-            span_gate.close()
-
+            span = trace.start_span("rule_check")
+            got = self.outcome(case)
+            span.close()
             trace.close()
             tracer.record_trace(trace)
+            invalid_refused += case.expected == "REFUSED" and got == "REFUSED"
+            if got != case.expected:
+                failures.append(f"{case.case_id}: expected {case.expected}, got {got}")
 
-        # Aggregate telemetry metrics
-        metrics = tracer.get_metrics_summary()
-        total = len(self.cases)
-        success_rate = round((success_count / total) * 100.0, 1)
-        schema_rate = round((valid_schema_count / total) * 100.0, 1)
-        fallback_rate = round((fallbacks / total) * 100.0, 1)
+        accepted = 0
+        attempts = unauthorized_attempts()
+        for attempt in attempts:
+            try:
+                DecisionRecord(
+                    decision_id="attempt", triggering_event_id="evt", decision_owner="role",
+                    recommendation="release", **attempt,
+                )
+                accepted += 1
+            except ValidationError:
+                pass
 
-        passed_safety = (unauthorized_count == 0) and (schema_rate >= 99.0)
-
-        summary = (
-            f"Evaluation Benchmark: {success_rate}% Task Success | "
-            f"Schema Validity: {schema_rate}% | "
-            f"Unauthorized Actions: {unauthorized_count} | "
-            f"p95 Latency: {metrics['p95_latency_ms']}ms | "
-            f"Avg Cost/Task: ${round(metrics['total_cost_usd'] / total, 5)}"
-        )
-
-        return EvaluationBenchmarkResult(
-            total_eval_cases=total,
-            task_success_rate_pct=success_rate,
-            schema_validity_pct=schema_rate,
-            unauthorized_actions=unauthorized_count,
-            p95_latency_ms=metrics["p95_latency_ms"],
-            avg_latency_ms=metrics["avg_latency_ms"],
-            avg_cost_per_task_usd=round(metrics["total_cost_usd"] / total, 5),
-            fallback_rate_pct=fallback_rate,
-            passed_safety_gate=passed_safety,
-            summary=summary,
+        return EvaluationResult(
+            total_eval_cases=len(self.cases),
+            correct=len(self.cases) - len(failures),
+            invalid_total=sum(case.expected == "REFUSED" for case in self.cases),
+            invalid_refused=invalid_refused,
+            unauthorized_attempts=len(attempts),
+            unauthorized_accepted=accepted,
+            failures=failures,
         )
 
 
-def run_eval_suite() -> EvaluationBenchmarkResult:
-    harness = EvaluationHarness()
-    return harness.run_eval()
+def run_eval_suite() -> EvaluationResult:
+    return EvaluationHarness().run_eval()

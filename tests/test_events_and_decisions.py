@@ -103,6 +103,15 @@ class TestEventsAndDecisions(unittest.TestCase):
         self.assertIn("threshold: 4.0h", dec.escalation_reason)
         self.assertIn("role-customs-compliance", dec.escalation_reason)
 
+    def test_decision_cannot_advance_without_a_recorded_authorization(self):
+        base = dict(decision_id="d", triggering_event_id="e", decision_owner="o", recommendation="r")
+        for status in (DecisionStatus.AUTHORIZED, DecisionStatus.EXECUTED):
+            with self.assertRaises(ValueError):
+                DecisionRecord(status=status, **base)
+        action = AuthorizedAction(action_type="RELEASE", target_entity_id="s", authorized_by="role-customs")
+        self.assertEqual(action.execution_status, "PENDING")
+        DecisionRecord(status=DecisionStatus.EXECUTED, authorized_action=action, **base)
+
     def test_seeded_pre_aged_decision_escalation_end_to_end(self):
         """
         Verify end-to-end that AIDESA's pre-aged decision in DECISION_PENDING state

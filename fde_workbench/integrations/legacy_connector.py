@@ -28,6 +28,7 @@ class IngestionReport(BaseModel):
     normalized_shipments: int
     normalized_carriers: int
     evidence_records_created: int
+    rows_quarantined: int = 0
     anomalies_detected: int
     anomaly_details: List[str] = Field(default_factory=list)
 
@@ -47,28 +48,25 @@ DSP-SYN-8804;24/09/2026;FLETES SIMULADOS GUARANI S.A.;CHOFER FICTICIO GAMMA (CHA
 class LegacyTMSConnector:
     """Connective tissue normalizing messy field CSVs into typed ontology entities."""
 
-    @staticmethod
-    def parse_mercosur_number(val: str) -> float:
-        """Converts Latin numbers like '42.350,00' or '12,4%' to float."""
-        if not val or not val.strip():
-            return 0.0
-        cleaned = val.strip().replace('"', '').replace('%', '').strip()
-        cleaned = cleaned.replace('.', '').replace(',', '.')
-        try:
-            return float(cleaned)
-        except ValueError:
-            return 0.0
+    # 42.350,00 | 42350,00 | 42350 | 12,4 (dots only as complete thousands groups)
+    _MERCOSUR_NUMBER = re.compile(r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?")
+
+    @classmethod
+    def parse_mercosur_number(cls, val: str) -> float:
+        """Converts Latin numbers like '42.350,00' or '12,4%' to float.
+
+        Raises ValueError on anything else, including '42350.50', which would
+        otherwise be read as 4,235,050.
+        """
+        cleaned = (val or "").replace('"', '').replace('%', '').strip()
+        if not cls._MERCOSUR_NUMBER.fullmatch(cleaned):
+            raise ValueError(f"not a Mercosur-format number: {val!r}")
+        return float(cleaned.replace('.', '').replace(',', '.'))
 
     @staticmethod
     def parse_latin_date(val: str) -> str:
-        """Converts 'DD/MM/YYYY' to ISO format 'YYYY-MM-DD'."""
-        if not val or not val.strip():
-            return datetime.utcnow().strftime("%Y-%m-%d")
-        try:
-            dt = datetime.strptime(val.strip(), "%d/%m/%Y")
-            return dt.strftime("%Y-%m-%d")
-        except ValueError:
-            return val.strip()
+        """Converts 'DD/MM/YYYY' to ISO format 'YYYY-MM-DD'. Raises ValueError otherwise."""
+        return datetime.strptime((val or "").strip(), "%d/%m/%Y").strftime("%Y-%m-%d")
 
     def process_csv_stream(
         self,
@@ -90,6 +88,7 @@ class LegacyTMSConnector:
         evidence_records: List[EvidenceRecord] = []
         anomalies: List[str] = []
         row_count = 0
+        quarantined = 0
 
         for row in reader:
             row_count += 1
@@ -109,13 +108,31 @@ class LegacyTMSConnector:
             if not raw_driver_plate:
                 anomalies.append(f"Row {row_count} ({dispatch_id}): Missing driver and license plate")
 
-            # Parse numbers & dates
-            gross_kg = self.parse_mercosur_number(raw_gross)
-            tare_kg = self.parse_mercosur_number(raw_tare)
-            net_kg = max(0.0, gross_kg - tare_kg)
+            # Parse numbers & dates. A row we cannot read is quarantined, never guessed.
+            parsed: Dict[str, Any] = {}
+            problems: List[str] = []
+            for column, raw, parse in (
+                ("PESO_BRUTO_KG", raw_gross, self.parse_mercosur_number),
+                ("TARA_KG", raw_tare, self.parse_mercosur_number),
+                ("HUMEDAD_PCT", raw_moisture, self.parse_mercosur_number),
+                ("FECHA_SALIDA", raw_date, self.parse_latin_date),
+            ):
+                try:
+                    parsed[column] = parse(raw)
+                except ValueError:
+                    problems.append(f"unreadable {column} {raw!r}")
+            if not problems and parsed["TARA_KG"] >= parsed["PESO_BRUTO_KG"]:
+                problems.append("TARA_KG is not below PESO_BRUTO_KG")
+            if problems:
+                quarantined += 1
+                anomalies.append(f"Row {row_count} ({dispatch_id}): QUARANTINED: {'; '.join(problems)}")
+                continue
+
+            gross_kg, tare_kg = parsed["PESO_BRUTO_KG"], parsed["TARA_KG"]
+            net_kg = gross_kg - tare_kg
             net_tons = round(net_kg / 1000.0, 3)
-            moisture_pct = self.parse_mercosur_number(raw_moisture)
-            iso_date = self.parse_latin_date(raw_date)
+            moisture_pct = parsed["HUMEDAD_PCT"]
+            iso_date = parsed["FECHA_SALIDA"]
 
             if moisture_pct > 14.0:
                 anomalies.append(f"Row {row_count} ({dispatch_id}): High moisture alert ({moisture_pct}% > 14.0%)")
@@ -182,6 +199,7 @@ class LegacyTMSConnector:
             normalized_shipments=len(shipments),
             normalized_carriers=len(carriers_dict),
             evidence_records_created=len(evidence_records),
+            rows_quarantined=quarantined,
             anomalies_detected=len(anomalies),
             anomaly_details=anomalies,
         )

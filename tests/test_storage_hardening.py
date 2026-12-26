@@ -5,6 +5,7 @@ import tempfile
 import os
 import sqlite3
 from fde_workbench.storage.store import WorkbenchStore
+from fde_workbench.domain.decisions import DecisionRecord, DecisionStatus
 from fde_workbench.domain.ontology import EntityTypeEnum
 from fde_workbench.domain.entities import Organization, Facility
 from fde_workbench.domain.relationships import Relationship, RelationTypeEnum
@@ -91,6 +92,30 @@ class TestStorageHardening(unittest.TestCase):
         self.assertFalse(tamper_check["valid"])
         self.assertEqual(tamper_check["corrupted_sequence"], 2)
         self.assertIn("Tampered entry_hash", tamper_check["reason"])
+
+    def test_store_refuses_a_decision_changed_to_executed_without_authorization(self):
+        decision = DecisionRecord(decision_id="d", triggering_event_id="e", decision_owner="o", recommendation="r")
+        self.store.add_decision(decision)
+        decision.status = DecisionStatus.EXECUTED
+        with self.assertRaises(ValueError):
+            self.store.add_decision(decision)
+        self.assertEqual(self.store.get_decision("d").status, DecisionStatus.DECISION_PENDING)
+
+    def test_external_anchor_detects_what_the_chain_alone_cannot(self):
+        """Removing the newest entries leaves a valid chain. Only a hash kept elsewhere reveals it."""
+        for i in range(3):
+            self.store.add_entity(Organization(id=f"org-{i}", name=f"Org {i}"))
+        before = self.store.verify_audit_chain()
+        anchor = {"expected_entries": before["total_entries"], "expected_head": before["head_hash"]}
+        self.assertTrue(self.store.verify_audit_chain(**anchor)["valid"])
+
+        self.store.add_entity(Organization(id="org-later", name="Later"))
+        self.assertTrue(self.store.verify_audit_chain(**anchor)["valid"])
+
+        with self.store._conn:
+            self.store._conn.execute("DELETE FROM audit_log WHERE sequence >= 3;")
+        self.assertTrue(self.store.verify_audit_chain()["valid"])
+        self.assertFalse(self.store.verify_audit_chain(**anchor)["valid"])
 
 
 if __name__ == "__main__":
