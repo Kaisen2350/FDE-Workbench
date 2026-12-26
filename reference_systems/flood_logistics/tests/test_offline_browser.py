@@ -14,12 +14,14 @@ from flood_logistics.application.service import Service
 from flood_logistics.infrastructure import audit
 from flood_logistics.infrastructure.database import Database
 from flood_logistics.synthetic import actor, seed_reference
-from tests.browser_support import APP, ServerProcess
+from tests.browser_support import APP, LossyLink, ServerProcess
 from tests.support import PASSWORD, WorkflowCase
 
 # FLOOD_TEST_BROWSER is the path of a Chrome or Edge program. Without it: Chrome on Linux, else the one Playwright installed.
 BROWSER = os.environ.get("FLOOD_TEST_BROWSER") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
-OPTIONS: Dict[str, Any] = {"executable_path": BROWSER, "args": ["--no-sandbox"], "headless": True}
+# FLOOD_TEST_ENGINE can be firefox or webkit (the engine of Safari), as installed by Playwright.
+ENGINE = os.environ.get("FLOOD_TEST_ENGINE", "chromium")
+OPTIONS: Dict[str, Any] = {"executable_path": BROWSER, "args": ["--no-sandbox"], "headless": True} if ENGINE == "chromium" else {"headless": True}
 WAIT = 10_000  # milliseconds
 
 try:
@@ -54,7 +56,12 @@ class Device:
         return self
 
     def ready_for_offline(self) -> None:
-        self.page.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller !== null")
+        # Not wait_for_function: when it has to ask twice it uses eval, which the page's content policy refuses.
+        for _ in range(100):
+            if self.page.evaluate("() => Boolean(navigator.serviceWorker && navigator.serviceWorker.controller)"):
+                return
+            self.page.wait_for_timeout(100)
+        raise AssertionError("the page never became ready to open without connection")
 
     def fill(self, form: str, **values: Any) -> None:
         for name, value in values.items():
@@ -69,6 +76,7 @@ class Device:
         self.fill("request-form", shelter_id="SITIO-A", item_id="AGUA-BIDON", unit="bidon", amount=amount, urgency="HIGH",
                   channel="LIST", source_reference=reference)
         self.hook("request-save").click()
+        expect(self.hook("request-form")).to_be_hidden(timeout=WAIT)  # saving ends by opening the request
 
     def edit_request(self, request: str, amount: int) -> None:
         self.hook("nav-requests").click()
@@ -76,6 +84,7 @@ class Device:
         self.hook("request-edit").click()
         self.fill("request-form", amount=amount)
         self.hook("request-save").click()
+        expect(self.hook("request-form")).to_be_hidden(timeout=WAIT)  # saving ends by opening the request
 
     def entries(self, command: str, state: str, count: int = 1) -> Any:
         """Wait until the queue screen shows this many entries in this state."""
@@ -110,7 +119,7 @@ class OfflineBrowser(unittest.TestCase):
             raise AssertionError("flood_logistics/web is not here yet: merge the interface before running these tests")
         cls.playwright = sync_playwright().start()
         cls.addClassCleanup(cls.playwright.stop)
-        cls.browser = cls.playwright.chromium.launch(**OPTIONS)
+        cls.browser = getattr(cls.playwright, ENGINE).launch(**OPTIONS)
         cls.addClassCleanup(cls.browser.close)
 
     def setUp(self) -> None:
@@ -126,12 +135,17 @@ class OfflineBrowser(unittest.TestCase):
         with self.service.db.reading() as tx:
             self.assertTrue(audit.verify(tx)["valid"])
 
-    def device(self, who: str) -> Device:
+    def device(self, who: str, url: str = "") -> Device:
         context = self.browser.new_context(viewport={"width": 1280, "height": 900})
         self.addCleanup(context.close)
-        device = Device(context, self.server.url).open().log_in(who)
+        device = Device(context, url or self.server.url).open().log_in(who)
         device.ready_for_offline()
         return device
+
+    def lossy_link(self) -> LossyLink:
+        link = LossyLink(self.server)
+        self.addCleanup(link.close)
+        return link
 
     def run_as(self, who: str, command: str, **payload: Any) -> Dict[str, Any]:
         return self.service.run(actor(f"demo-{who}"), command, payload)
@@ -185,7 +199,7 @@ class OfflineBrowser(unittest.TestCase):
         self.run_as("campo", "dispatch.depart", dispatch_id=dispatch)
 
         def start_browser() -> Any:
-            context = self.playwright.chromium.launch_persistent_context(str(self.folder / "profile"), viewport={"width": 1280, "height": 900}, **OPTIONS)
+            context = getattr(self.playwright, ENGINE).launch_persistent_context(str(self.folder / "profile"), viewport={"width": 1280, "height": 900}, **OPTIONS)
             self.addCleanup(context.close)
             return context
         device = Device(start_browser(), self.server.url).open().log_in("campo")
@@ -261,22 +275,16 @@ class OfflineBrowser(unittest.TestCase):
     # Other ways to lose or repeat work
 
     def test_lost_answer_does_not_create_a_duplicate(self):
-        device = self.device("carga")
-        answers_lost, broken = [], [True]
-
-        def lose(route: Any) -> None:
-            if not broken[0]:
-                return route.continue_()
-            answers_lost.append(route.fetch().status)  # the server does the work, the device never hears of it
-            route.abort("connectionreset")
-        device.context.route("**/api/sync", lose)
+        link = self.lossy_link()
+        device = self.device("carga", link.url)
+        link.losing = True
         device.new_request(25, "LISTA-78")
         device.send()
         device.entries("request.create", "PENDING")
-        self.assertIn(200, answers_lost)
+        self.assertIn(200, link.lost)
         self.assertEqual(len(self.stored("requests")), 1)
         device.status(pending=1)
-        broken[0] = False
+        link.losing = False
         device.send()
         device.entries("request.create", "SENT")
         device.status(pending=0)
@@ -285,7 +293,8 @@ class OfflineBrowser(unittest.TestCase):
     def test_two_devices_with_an_interrupted_connection_end_in_agreement(self):
         """Answers are lost, the server dies in the middle, and both devices worked on the same records offline."""
         request = self.run_as("carga", "request.create", **WorkflowCase.request_payload())["id"]
-        first, second = self.device("carga"), self.device("verifica")
+        link = self.lossy_link()
+        first, second = self.device("carga", link.url), self.device("verifica")
         for device in (first, second):
             device.hook("nav-requests").click()
             expect(device.hook(f"request-{request}")).to_be_visible(timeout=WAIT)
@@ -298,18 +307,13 @@ class OfflineBrowser(unittest.TestCase):
             device.status(pending=4)
 
         # The first device reaches the server, but no answer comes back. Then it loses signal again.
-        lost: List[int] = []
-
-        def lose(route: Any) -> None:
-            lost.append(route.fetch().status)
-            route.abort("connectionreset")
-        first.context.route("**/api/sync", lose)
+        link.losing = True
         first.context.set_offline(False)
         first.send()
         first.page.wait_for_timeout(1500)
         first.context.set_offline(True)
-        first.context.unroute("**/api/sync")
-        self.assertIn(200, lost)
+        link.losing = False
+        self.assertIn(200, link.lost)
         first.status(pending=4)
         self.assertEqual(self.amount(request), 51)
 

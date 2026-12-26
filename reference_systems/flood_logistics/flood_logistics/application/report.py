@@ -3,6 +3,7 @@
 import io
 import json
 import zipfile
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal
 from statistics import median
@@ -19,6 +20,8 @@ from flood_logistics.infrastructure import audit
 from flood_logistics.infrastructure.repository import Repository
 
 ZERO = Decimal(0)
+# Refusals because of who asked, not because of what the data said.
+WHO_CODES = ("NOT_AUTHORIZED", "SAME_PERSON", "WRONG_USER", "NOT_YOUR_DISPATCH", "NOT_YOUR_REQUEST")
 
 
 def _hours(pairs: List[tuple]) -> Dict[str, Any]:
@@ -28,6 +31,39 @@ def _hours(pairs: List[tuple]) -> Dict[str, Any]:
 
 def _rate(part: int, whole: int) -> Dict[str, Any]:
     return {"rate": round(part / whole, 4) if whole else None, "part": part, "whole": whole}
+
+
+def _pilot(repo: Repository, requests: List[m.ReliefRequest]) -> Dict[str, Any]:
+    """What a trial needs to know. The server cannot see an entry that never arrived, so an observer has to count those."""
+    outcomes = {op_id: json.loads(result)["outcome"] for op_id, result in repo.tx.all("SELECT op_id, result FROM processed_operations")}
+    from_devices, refusals = set(), Counter()
+    for outcome, text in repo.tx.all("SELECT outcome, details FROM audit_log"):
+        details = json.loads(text)
+        if details.get("device_id"):
+            from_devices.add(details["op_id"])
+        if outcome == "REFUSED" and "code" in details:
+            refusals[details["code"]] += 1
+    answers = Counter(outcomes.get(op_id, "REJECTED") for op_id in from_devices)
+    conflicts = repo.list(m.SyncConflict)
+    reports = repo.list(m.DeliveryConfirmation)
+    with_evidence = {e.confirmation_id for e in repo.list(m.EvidenceItem)}
+    captured = {r.id: r.captured_at for r in requests}
+    requests_of: Dict[str, set] = {}
+    for a in repo.list(m.Allocation):
+        if a.dispatch_id:
+            requests_of.setdefault(a.dispatch_id, set()).add(a.request_id)
+    departures = [(captured[r], d.departed_at) for d in repo.list(m.Dispatch) if d.departed_at for r in requests_of.get(d.id, ())]
+    verified = [(captured[r], c.verified_at) for c in reports if c.state == "VERIFIED" for r in requests_of.get(c.dispatch_id, ())]
+    return {
+        "request_to_departure": _hours(departures),
+        "request_to_verified_delivery": _hours(verified),
+        "device_entries": {"received": len(from_devices), "applied": answers["APPLIED"], "conflict": answers["CONFLICT"],
+                           "rejected": answers["REJECTED"]},
+        "conflicts_resolved": _rate(sum(c.state == "RESOLVED" for c in conflicts), len(conflicts)),
+        "delivery_reports_with_evidence": _rate(sum(c.id in with_evidence for c in reports), len(reports)),
+        "refused_for_who_asked": sum(refusals[code] for code in WHO_CODES),
+        "refusals": dict(sorted(refusals.items())),
+    }
 
 
 def build(service: Service, actor: Actor) -> Dict[str, Any]:
@@ -102,6 +138,7 @@ def _build(repo: Repository, now: datetime, service: Service) -> Dict[str, Any]:
             "cost_per_verified_delivery": {"average_pyg": cost, "deliveries_with_documented_cost": len(costed),
                                            "verified_deliveries": len(delivered)},
         },
+        "pilot": _pilot(repo, requests),
         "open_exceptions": open_kinds,
         "request_rows": rows,
     }

@@ -900,15 +900,17 @@ function queueView() {
 // ---------- Report and files ----------
 function reportView() {
   if (!can('read.report')) return lost('#/', 'Inicio');
-  const r = S.report, hours = x => x.median_hours === null ? 'sin datos' : `${x.median_hours < 1 ? 'menos de 1 hora' : num(x.median_hours.toFixed(1)) + ' horas'} (mediana de ${x.count})`, rate = x => x.rate === null ? 'sin datos' : `${num((x.rate * 100).toFixed(1))} % (${x.part} de ${x.whole})`;
+  const r = S.report, hours = x => x.median_hours === null ? 'sin datos' : `${x.median_hours < 1 ? num(Math.round(x.median_hours * 60)) + ' minutos' : num(x.median_hours.toFixed(1)) + ' horas'} (mediana de ${x.count})`, rate = x => x.rate === null ? 'sin datos' : `${num((x.rate * 100).toFixed(1))} % (${x.part} de ${x.whole})`;
   const head = title('Informe', actions(h('button', { type: 'button', onclick: loadReport }, 'Actualizar informe'), can('read.audit') && h('button', { type: 'button', cls: 'primary', test: 'report-zip', onclick: () => download('/api/report.zip', `informe-${today()}.zip`) }, 'Descargar todo (zip)')));
   if (!r) { loadReport(); return [head, h('p', { id: 'report-wait' }, 'Cargando…')]; }
-  const m = r.metrics, cost = m.cost_per_verified_delivery, repeated = m.duplicate_allocations, kinds = Object.entries(r.open_exceptions);
+  const m = r.metrics, p = r.pilot, sent = p.device_entries, cost = m.cost_per_verified_delivery, repeated = m.duplicate_allocations, kinds = Object.entries(r.open_exceptions);
   return [head, h('p', { cls: 'sub' }, `Calculado ${when(r.generated_at)}`), r.synthetic_only && note('Todos los registros son datos sintéticos.', 'warn'),
     section('Tiempos', facts([['Del pedido a la verificación', hours(m.request_to_verification)], ['De la verificación a la asignación', hours(m.verification_to_allocation)], ['Pedidos vencidos', m.overdue_requests]])),
     section('Entregas', facts([['Artículos entregados completos', rate(m.fulfillment_rate)], ['Viajes con entrega verificada', rate(m.delivery_confirmation_rate)], ['Costo por entrega verificada', cost.average_pyg === null ? 'sin datos' : `${num(cost.average_pyg)} guaraníes (${cost.deliveries_with_documented_cost} de ${cost.verified_deliveries} con comprobante)`]])),
     section('Control de mercadería', facts([['Diferencias de stock', m.inventory_discrepancies], ['Cargas con pérdidas', m.goods_lost_lines], ['Asignaciones de más guardadas', repeated.stored], ['Asignaciones de más frenadas', repeated.attempts_refused], ['Asignaciones propuestas', repeated.proposals_accepted]]),
       m.goods_unaccounted.length ? h('ul', { cls: 'rows' }, m.goods_unaccounted.map(g => row('#/despachos/' + g.dispatch_id, null, 'Sin rendir: ' + item(g.item_id).name, null, `${amount(g.amount, g.unit)} · ${g.dispatch_id}`))) : para('No hay carga sin rendir.')),
+    section('Prueba piloto', facts([['Del pedido a la salida', hours(p.request_to_departure)], ['Del pedido a la entrega verificada', hours(p.request_to_verified_delivery)], ['Registros recibidos de los equipos', `${sent.received} (${sent.applied} guardados, ${sent.conflict} en conflicto, ${sent.rejected} rechazados)`], ['Conflictos resueltos', rate(p.conflicts_resolved)], ['Informes de entrega con evidencia', rate(p.delivery_reports_with_evidence)], ['Acciones frenadas por permisos', p.refused_for_who_asked]]),
+      para('El sistema no ve lo que nunca llegó. Compare los registros recibidos con los que contó quien observa.')),
     section('Problemas abiertos', kinds.length ? facts(kinds.map(([k, n]) => [EXCEPTION[k], n])) : none('Ninguno.')),
     section('Registro de auditoría', note(r.audit.valid ? `Completo y sin alteraciones: ${num(r.audit.entries)} entradas.` : 'PROBLEMA: ' + r.audit.problem, r.audit.valid ? '' : 'bad'))];
 }

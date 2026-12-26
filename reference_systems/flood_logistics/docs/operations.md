@@ -61,7 +61,7 @@ umask 077
 
 Phones need HTTPS. Without it the browser turns off offline mode, and login does not hold because the session cookie is sent only over HTTPS. `--local-demo` is an exception for a demonstration on one computer.
 
-The application listens on `127.0.0.1:8080`, so only the server itself can reach it. A reverse proxy receives the HTTPS connections. With [Caddy](https://caddyserver.com/), a domain that points to the server, and ports 80 and 443 open, this `Caddyfile` is enough. Caddy obtains the certificate itself. **Not tested.**
+The application listens on `127.0.0.1:8080`, so only the server itself can reach it. A reverse proxy receives the HTTPS connections. With [Caddy](https://caddyserver.com/), a domain that points to the server, and ports 80 and 443 open, this `Caddyfile` is enough. Caddy obtains the certificate itself. On 26 December 2026 login, offline saving and later sending worked behind Caddy 2.8.4 on one computer, with a local certificate. A public domain and its certificate are **not tested**.
 
 ```
 flood.example.org {

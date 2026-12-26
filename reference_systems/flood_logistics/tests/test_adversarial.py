@@ -877,6 +877,40 @@ class ReportFigures(Case):
         self.assertEqual(metrics["cost_per_verified_delivery"], {"average_pyg": 200_000, "deliveries_with_documented_cost": 2, "verified_deliveries": 2})
         self.assertEqual(built["open_exceptions"], {"DISPATCH_FAILED": 1, "DUPLICATE_ALLOCATION": 1})
 
+    def test_pilot_figures_against_figures_worked_out_by_hand(self):
+        request = self.new_request()  # online, so not a device entry
+        change = {"request_id": request, "lines": [{"item_id": "AGUA-BIDON", "amount": 50, "unit": "bidon"}], "urgency": "HIGH"}
+        first, second = self.operation("request.update", change, "carga"), self.operation("request.update", {**change, "urgency": "NORMAL"}, "verifica", "tel-2")
+        create = self.operation("request.create", self.request_payload(ref="LISTA-2", item="ARROZ", unit="bolsa"), "carga")
+        self.sync("carga", first, create)
+        self.sync("carga", first, create)  # sent twice, counted once
+        self.sync("verifica", second)
+        self.sync("campo", {**self.operation("request.update", change, "campo", "tel-3"), "base_version": 1})
+        pilot = report.build(self.service, actor("demo-audita"))["pilot"]
+        self.assertEqual(pilot["device_entries"], {"received": 4, "applied": 2, "conflict": 1, "rejected": 1})
+        self.assertEqual(pilot["conflicts_resolved"], {"rate": 0.0, "part": 0, "whole": 1})
+        self.assertEqual((pilot["request_to_departure"]["count"], pilot["request_to_verified_delivery"]["count"]), (0, 0))
+        conflict = self.view()["conflicts"][0]["id"]
+        self.run_as("coordina", "conflict.resolve", conflict_id=conflict, choice="KEEP_SERVER", reason="Se contó de nuevo")
+        self.clock.advance(hours=1)
+        self.verify(request, 1000)
+        proposal = self.propose(request)
+        self.refused("NOT_AUTHORIZED", "coordina", "allocation.authorize", allocation_id=proposal)
+        self.run_as("autoriza", "allocation.authorize", allocation_id=proposal)
+        self.clock.advance(hours=1)
+        dispatch = self.in_transit(proposal)
+        self.clock.advance(hours=3)
+        done = self.run_as("campo", "delivery.report", self.delivery(dispatch, proposal, 800, evidence=False))["id"]
+        self.assertEqual(report.build(self.service, actor("demo-audita"))["pilot"]["delivery_reports_with_evidence"]["part"], 0)
+        self.run_as("campo", "delivery.add_evidence", confirmation_id=done, kind="SIGNED_RECEIPT", reference="REC-1")
+        self.verify_delivery(done, proposal, 800)
+        pilot = report.build(self.service, actor("demo-audita"))["pilot"]
+        self.assertEqual(pilot["request_to_departure"], {"median_hours": 2.0, "count": 1})
+        self.assertEqual(pilot["request_to_verified_delivery"], {"median_hours": 5.0, "count": 1})
+        self.assertEqual(pilot["conflicts_resolved"], {"rate": 1.0, "part": 1, "whole": 1})
+        self.assertEqual(pilot["delivery_reports_with_evidence"], {"rate": 1.0, "part": 1, "whole": 1})
+        self.assertEqual(pilot["refused_for_who_asked"], 2)
+
 
 # Reliability
 

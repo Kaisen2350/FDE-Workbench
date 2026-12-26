@@ -48,6 +48,12 @@ Out of scope for now, by Felix's decision: maps, automatic routing, AI agents an
 - 120 tests: 111 on the server and 9 in Chrome. On PostgreSQL, 109 server tests pass and the 2 SQLite backup tests are skipped.
 - The demonstration and the longer workflow were also driven on screen at 360 px.
 
+## Update, 26 December 2026
+
+- 121 tests: 112 on the server and 9 in a browser. The 9 also pass in Firefox and WebKit on GitHub.
+- The whole demonstration was driven on screen at 390 px, over HTTPS behind Caddy on one computer.
+- The report has the figures that a trial needs. They are computed on the server, so an observer must count the entries made.
+
 ## Remaining risks
 
 1. **Offline on real phones is unproven.** Safari deletes stored data after 7 days without use unless the app is on the home screen.
@@ -57,4 +63,4 @@ Out of scope for now, by Felix's decision: maps, automatic routing, AI agents an
 5. **Every workflow rule and time limit is an assumption** from public sources. No operator has confirmed any.
 6. The [threat model](05-threat-model.md) lists the rest, including unencrypted data on phones and backups.
 
-Not checked: Safari, Firefox, screen readers, HTTPS behind a proxy, and the steps marked "not tested" in `operations.md`.
+Not checked: Safari itself, screen readers, a public HTTPS address, and the steps marked "not tested" in `operations.md`.

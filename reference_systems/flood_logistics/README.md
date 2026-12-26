@@ -9,7 +9,7 @@ It does not replace the emergency authorities. It does not direct evacuations, m
 - This is a prototype. It is not ready for production. It accepts invented data only: it refuses records, places, routes and accounts that are not marked as invented, although it cannot judge free text.
 - No organization, municipality or agency has agreed to use it.
 - The workflow is based on [desk research](https://claude.ai/artifact/U6FzDZUY2fFDU9pNfnVuvk). Nobody has verified it in the field, and it has had no effect on any real relief work. Time limits, such as a site check being valid for 12 hours, are assumptions.
-- The server has automated tests on SQLite and PostgreSQL. The interface was tested in desktop Chrome at phone size. It has not been tried on a real phone, or in Safari or Firefox. The [execution board](docs/EXECUTION_BOARD.md) has the state of each part.
+- The server has automated tests on SQLite and PostgreSQL. The interface was tested in desktop Chrome at phone size. The offline tests also pass in Firefox and in WebKit, the engine of Safari. It has not been tried on a real phone, or in Safari itself. The [execution board](docs/EXECUTION_BOARD.md) has the state of each part.
 - Do not enter real personal data. A Paraguayan lawyer must review data protection first. The other conditions are at the end of the [threat model](docs/05-threat-model.md).
 
 ## Quick start
@@ -62,7 +62,7 @@ python -m playwright install chromium
 python tools/run_tests.py
 ```
 
-This runs the test classes in parallel. `python -m unittest` runs the same tests one after another. Browser tests are in `tests/test_offline_browser.py` and need Chrome, Edge or the browser that Playwright installs. To choose one, put the path of the program in `FLOOD_TEST_BROWSER`. The last line of the output says how many tests were skipped.
+This runs the test classes in parallel. `python -m unittest` runs the same tests one after another. Browser tests are in `tests/test_offline_browser.py` and need Chrome, Edge or the browser that Playwright installs. To choose one, put the path of the program in `FLOOD_TEST_BROWSER`. To use Firefox or the engine of Safari, install it with `python -m playwright install firefox webkit` and set `FLOOD_TEST_ENGINE` to `firefox` or `webkit`. That engine on Linux is not Safari on an iPhone. The last line of the output says how many tests were skipped.
 
 To run them on PostgreSQL, create a database used for nothing else. **The tests erase everything in it.**
 
