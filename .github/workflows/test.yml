@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Deterministic Gates & Test Suite
@@ -29,7 +32,7 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Gate 1 - Unit Test Suite (77 Tests)
+    - name: Gate 1 - Unit Test Suite
       run: |
         python -m unittest discover -s tests -p "test_*.py" -v
 
@@ -46,10 +49,10 @@ jobs:
         python run_workbench.py pilot economics pilot-2026-customs-recon
         python run_workbench.py pilot economics pilot-2026-fluvial-draft
 
-    - name: Gate 5 - AI Evaluation Benchmark & Safety Invariants
+    - name: Gate 5 - Synthetic Rule Checks
       run: |
         python run_workbench.py eval
 
-    - name: Gate 6 - Operational Observability & Telemetry Tracing
+    - name: Gate 6 - Telemetry Command Runs
       run: |
         python run_workbench.py telemetry

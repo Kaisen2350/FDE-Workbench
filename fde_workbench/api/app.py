@@ -4,7 +4,6 @@ from typing import Optional, List, Dict, Any
 from pathlib import Path
 import json
 from fastapi import FastAPI, Query, HTTPException, Body
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -30,14 +29,6 @@ app = FastAPI(
     title="Paraguay Export Economy FDE Workbench",
     description="Deterministic domain modeling, operational events, decisions, and platform-agnostic agent specifications for Paraguayan exporters.",
     version="1.0.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
 )
 
 

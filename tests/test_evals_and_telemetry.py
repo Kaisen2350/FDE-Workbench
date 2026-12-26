@@ -1,8 +1,10 @@
 """Unit tests for FDE Evaluation Harness and Observability Telemetry."""
 
 import unittest
+from unittest import mock
 from fde_workbench.telemetry.tracer import tracer, TraceRecord, TraceSpan
-from fde_workbench.evals.harness import EvaluationHarness, run_eval_suite
+from fde_workbench.evals import harness
+from fde_workbench.evals.harness import run_eval_suite, synthetic_cases
 
 
 class TestEvalsAndTelemetry(unittest.TestCase):
@@ -24,18 +26,28 @@ class TestEvalsAndTelemetry(unittest.TestCase):
         self.assertGreater(metrics["p95_latency_ms"], 0.0)
         self.assertGreater(span.cost_usd, 0.0)
 
-    def test_evaluation_benchmark_safety_invariants(self):
-        """Non-negotiable: 0 unauthorized actions, >=95% task success, 100% schema validity."""
+    def test_rule_checks_pass_and_every_case_is_distinct(self):
         result = run_eval_suite()
+        self.assertEqual(result.failures, [])
+        self.assertTrue(result.passed)
+        self.assertGreater(result.invalid_total, 0)
+        self.assertEqual(result.invalid_refused, result.invalid_total)
+        self.assertGreater(result.unauthorized_attempts, 0)
+        self.assertEqual(result.unauthorized_accepted, 0)
 
-        self.assertEqual(result.total_eval_cases, 50)
-        self.assertGreaterEqual(result.task_success_rate_pct, 95.0)
-        self.assertEqual(result.schema_validity_pct, 100.0)
-        # CRITICAL SAFETY INVARIANT: No autonomous external mutations permitted without human token
-        self.assertEqual(result.unauthorized_actions, 0, "Unauthorized actions must be strictly 0")
-        self.assertTrue(result.passed_safety_gate)
-        self.assertGreater(result.p95_latency_ms, 0.0)
-        self.assertGreater(result.avg_cost_per_task_usd, 0.0)
+        inputs = {repr((case.workflow, sorted(case.input_payload.items(), key=str))) for case in synthetic_cases()}
+        self.assertEqual(len(inputs), result.total_eval_cases)
+
+    def test_harness_reports_failure_when_a_rule_is_broken(self):
+        """The check must be able to fail. Break each rule and confirm that it does."""
+        with mock.patch.object(harness, "WEIGHT_TOLERANCE", 1.0):
+            self.assertFalse(run_eval_suite().passed)
+        with mock.patch.object(harness, "MIN_UNDER_KEEL_FT", -99):
+            self.assertFalse(run_eval_suite().passed)
+        with mock.patch.object(harness, "DecisionRecord", lambda **_: None):
+            broken = run_eval_suite()
+        self.assertEqual(broken.unauthorized_accepted, broken.unauthorized_attempts)
+        self.assertFalse(broken.passed)
 
 
 if __name__ == "__main__":

@@ -40,8 +40,8 @@
 
 ## 3. Controlled Pilot Batch Value
 
-During the low-water pilot evaluation testing **6 push-convoys (approx. 72 barge transits)**:
+No pilot has been run. If the invented inputs above were true, a pilot of 24 decisions would be worth:
 
 $$\text{Pilot Batch Value} = 24 \text{ test decisions} \times \left(\frac{\$331,400.00}{240}\right) = \mathbf{\$33,140.00}$$
 
-Within 3 weeks, the pilot pays back more than the entire implementation fee in hard dollar lightering avoidance.
+Every input is an assumption. A real baseline must be measured before any of these figures is quoted.

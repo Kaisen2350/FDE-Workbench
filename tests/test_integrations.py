@@ -12,12 +12,31 @@ class TestIntegrations(unittest.TestCase):
         self.assertEqual(connector.parse_mercosur_number('"42.350,00"'), 42350.0)
         self.assertEqual(connector.parse_mercosur_number('12,4%'), 12.4)
         self.assertEqual(connector.parse_mercosur_number('"39.120,50"'), 39120.50)
-        self.assertEqual(connector.parse_mercosur_number(''), 0.0)
+        for unreadable in ('', None, 'N/D', '42350.50', '42.35,00', '-5'):
+            with self.assertRaises(ValueError, msg=repr(unreadable)):
+                connector.parse_mercosur_number(unreadable)
 
     def test_latin_date_parsing(self):
         connector = LegacyTMSConnector()
         self.assertEqual(connector.parse_latin_date("23/09/2026"), "2026-09-23")
         self.assertEqual(connector.parse_latin_date("04/07/2026"), "2026-07-04")
+        for unreadable in ('', None, '2026/13/45', '31/02/2026'):
+            with self.assertRaises(ValueError, msg=repr(unreadable)):
+                connector.parse_latin_date(unreadable)
+
+    def test_rows_that_cannot_be_read_are_quarantined_not_guessed(self):
+        header = MESSY_TMS_SAMPLE_CSV.splitlines()[0]
+        row = "{id};{date};SYNTHETIC SA;X (CHAPA SYN-1);SOJA;{gross};{tare};12,4%;FOZ"
+        good = dict(date="23/09/2026", gross="42.000,00", tare="15.000,00")
+        bad = [{"gross": "N/D"}, {"tare": ""}, {"gross": "42000.50"}, {"date": ""},
+               {"date": "2026/13/45"}, {"gross": "15.000,00", "tare": "42.000,00"}]
+        rows = [row.format(id="OK", **good)] + [row.format(id=f"BAD-{i}", **{**good, **b}) for i, b in enumerate(bad)]
+        shipments, _, evidence, report = LegacyTMSConnector().process_csv_stream("\n".join([header, *rows]))
+
+        self.assertEqual([s.shipment_code for s in shipments], ["OK"])
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(report.rows_quarantined, len(bad))
+        self.assertEqual(sum("QUARANTINED" in a for a in report.anomaly_details), len(bad))
 
     def test_messy_csv_normalization_and_anomalies(self):
         connector = LegacyTMSConnector()

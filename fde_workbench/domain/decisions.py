@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import Enum
 from typing import Dict, List, Any, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from fde_workbench.domain.provenance import ProvenanceType
 
@@ -36,7 +36,7 @@ class AuthorizedAction(BaseModel):
     parameters: Dict[str, Any] = Field(default_factory=dict, description="Action arguments")
     authorized_by: str = Field(..., description="Employee role or person authorizing action")
     authorized_at: datetime = Field(default_factory=datetime.utcnow)
-    execution_status: str = Field(default="EXECUTED", description="PENDING, EXECUTED, FAILED")
+    execution_status: str = Field(default="PENDING", description="PENDING, EXECUTED, FAILED")
 
 
 class DecisionOutcome(BaseModel):
@@ -67,6 +67,19 @@ class DecisionRecord(BaseModel):
     authorization_required: bool = Field(default=True, description="Whether human executive approval is mandatory")
     authorized_action: Optional[AuthorizedAction] = Field(default=None, description="The authorized action executed")
     outcome: Optional[DecisionOutcome] = Field(default=None, description="The measured post-execution reality")
+
+    @model_validator(mode="after")
+    def _authorization_is_present(self) -> "DecisionRecord":
+        """A decision that needs authorization cannot be AUTHORIZED or EXECUTED without one.
+
+        This checks that an authorization is recorded. It does not authenticate
+        `authorized_by`: the workbench has no login, so identity must come from the caller.
+        """
+        needs_action = self.status in (DecisionStatus.AUTHORIZED, DecisionStatus.EXECUTED)
+        if needs_action and self.authorization_required:
+            if self.authorized_action is None or not self.authorized_action.authorized_by.strip():
+                raise ValueError(f"status {self.status.value} requires an authorized_action with authorized_by")
+        return self
 
     # Timeout and escalation parameters
     escalation_timeout_hours: float = Field(default=4.0, description="Elapsed hours threshold before pending decision triggers escalation")

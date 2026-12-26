@@ -1,9 +1,5 @@
-"""FDE Evaluation Framework for AI Agents & Operational Pipelines.
+"""Rule checks on synthetic cases. No model is called."""
 
-Evaluates task success rate, schema validity, safety (unauthorized action rate),
-p95 latency, cost-per-task, and fallback rate.
-"""
+from .harness import EvaluationHarness, EvaluationResult, run_eval_suite
 
-from .harness import EvaluationHarness, EvaluationBenchmarkResult, run_eval_suite
-
-__all__ = ["EvaluationHarness", "EvaluationBenchmarkResult", "run_eval_suite"]
+__all__ = ["EvaluationHarness", "EvaluationResult", "run_eval_suite"]

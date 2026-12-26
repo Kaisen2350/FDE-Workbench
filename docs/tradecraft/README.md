@@ -1,6 +1,6 @@
 # Forward Deployed Engineering (FDE) — Field Tradecraft & Operational Patterns
 
-> **Applied FDE Tradecraft**: A field-tested engineering sequence bridging physical operations, typed domain ontologies, human calibration, deterministic control planes, and enterprise platform substrates.
+> **Applied FDE Tradecraft**: An engineering sequence, not yet tested in the field, bridging physical operations, typed domain ontologies, human calibration, deterministic control planes, and enterprise platform substrates.
 
 ---
 

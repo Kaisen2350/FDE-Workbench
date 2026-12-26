@@ -188,8 +188,14 @@ class WorkbenchStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?);
             """, (seq, ts, action, entity_id, canonical_details, prev_hash, entry_hash))
 
-    def verify_audit_chain(self) -> Dict[str, Any]:
+    def verify_audit_chain(
+        self, expected_entries: Optional[int] = None, expected_head: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
+        Pass `expected_entries` and `expected_head`, recorded earlier and kept OUTSIDE this
+        database, to detect a rewritten chain or removed newest entries. Without them this
+        method cannot see either: whoever can write to the file can recompute every hash.
+
         Walks the entire cryptographic hash-chain from sequence 1 to HEAD.
         Verifies every prev_hash and recomputes SHA-256 for each entry.
         Flags any tampering, deletion, or modification.
@@ -203,6 +209,15 @@ class WorkbenchStore:
         cursor = self._conn.cursor()
         cursor.execute("SELECT sequence, timestamp, action, entity_id, details_json, prev_hash, entry_hash FROM audit_log ORDER BY sequence ASC;")
         rows = cursor.fetchall()
+
+        if expected_entries is not None and expected_head is not None:
+            anchored = rows[expected_entries - 1]["entry_hash"] if 0 < expected_entries <= len(rows) else None
+            if anchored != expected_head:
+                return {
+                    "valid": False,
+                    "corrupted_sequence": expected_entries,
+                    "reason": f"Chain does not contain the externally recorded head at sequence {expected_entries}",
+                }
 
         if not rows:
             return {"valid": True, "total_entries": 0, "head_hash": None, "guarantee": "Empty audit log (genesis state)"}
@@ -558,6 +573,8 @@ class WorkbenchStore:
     # --- DECISIONS ---
 
     def add_decision(self, decision: DecisionRecord) -> DecisionRecord:
+        # Fields changed after construction skip validation, so check again before storing.
+        DecisionRecord.model_validate(decision.model_dump())
         payload_str = decision.model_dump_json()
         now_iso = decision.timestamp.isoformat() if decision.timestamp else datetime.utcnow().isoformat()
         status_val = decision.status.value if hasattr(decision, "status") and hasattr(decision.status, "value") else str(getattr(decision, "status", "DECISION_PENDING"))
