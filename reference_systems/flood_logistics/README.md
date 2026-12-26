@@ -9,7 +9,7 @@ It does not replace the emergency authorities. It does not direct evacuations, m
 - This is a prototype. It is not ready for production. It accepts invented data only: it refuses records, places, routes and accounts that are not marked as invented, although it cannot judge free text.
 - No organization, municipality or agency has agreed to use it.
 - The workflow is based on [desk research](https://claude.ai/artifact/U6FzDZUY2fFDU9pNfnVuvk). Nobody has verified it in the field, and it has had no effect on any real relief work. Time limits, such as a site check being valid for 12 hours, are assumptions.
-- The server has automated tests on SQLite and PostgreSQL. The interface was tested in desktop Chrome at phone size. It has not been tried on a real phone, or in Safari or Firefox. The [execution board](docs/EXECUTION_BOARD.md) has the state of each part.
+- The server has automated tests on SQLite and PostgreSQL. The interface was tested in desktop Chrome at phone size. The offline tests also pass in Firefox and in WebKit, the engine of Safari. It has not been tried on a real phone, or in Safari itself. The [execution board](docs/EXECUTION_BOARD.md) has the state of each part.
 - Do not enter real personal data. A Paraguayan lawyer must review data protection first. The other conditions are at the end of the [threat model](docs/05-threat-model.md).
 
 ## Quick start
