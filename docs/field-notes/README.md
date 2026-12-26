@@ -19,7 +19,7 @@ When writing and publishing these notes:
 
 ---
 
-## 1. The Vanguard Sequence (The Core 7)
+## 1. Core sequence
 
 > **Primary distribution track**: These 7 notes establish immediate technical differentiation, demonstrating systems architecture, deterministic safety, legacy integration, and senior engineering judgment.
 

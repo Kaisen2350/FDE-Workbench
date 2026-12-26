@@ -23,7 +23,7 @@ flowchart TD
 ```
 
 ### The Strict 3-Tier Provenance Safeguard
-To maintain unimpeachable credibility in hiring loops and executive reviews, maintain strict, visible separation across three data provenance levels:
+To maintain unimpeachable credibility in technical and executive reviews, maintain strict, visible separation across three data provenance levels:
 
 ```text
 SYNTHETIC
@@ -46,7 +46,7 @@ CUSTOMER_OBSERVED
 ## 2. The Locked Positioning & Meta-Narrative
 
 ### The Ultimate Public Narrative
-When speaking to recruiters, engineering directors, or clients, the overarching narrative is not:
+When speaking to engineering directors or clients, the overarching narrative is not:
 > *“I built an impressive FDE workbench repository.”*
 
 The authoritative narrative is:
@@ -59,55 +59,10 @@ $$\begin{aligned}
 
 The open-source repository serves as the **instrumentation and methodology**, while the operator experiment provides the **external validity**.
 
-### The Recruiter Mental Model
-When a Staff Recruiter or Hiring Manager at Google, Anthropic, or Palantir inspects your profile, they must conclude:
-> *“This engineer already reasons natively about the problems our embedded FDEs face daily.”*
-
-They must **never** think:
-* *“This candidate built a portfolio specifically to get hired by Google.”*
-* *“This is another generic wrapper around an LLM chat API.”*
-
 ### The Voice: Systems Detachment & Empirical Precision
 1. **Professional Detachment**: Treat software as physical telemetry. Avoid hype, buzzwords ("autonomous revolution", "10x"), and self-congratulation.
 2. **Empirical Precision**: Replace vague claims (*“We saved a huge amount of time”*) with exact distributions (*“Manual review averaged 42.0 minutes across 100 dispatches; automated 4-way cross-checks completed in 18ms with a 0.0% false-positive rate on syntax parsing”*).
 3. **Explicit Seams**: Openly document missing enterprise IAM, legacy boundary translation, and concurrency limits (as in Field Note #12). Admitting where software ends and operational friction begins creates instant technical credibility.
-
----
-
-## 3. The Vanguard Distribution Campaign (The Core 7)
-
-Rather than dumping 12 posts chronologically, deploy **The Vanguard Seven** over 3.5 weeks (Tuesday/Thursday cadence). These seven posts cut directly to your core differentiation.
-
-```mermaid
-timeline
-    title The Vanguard Distribution Schedule
-    Week 1 : Tuesday : #01 The Model Isn't the Deployment (Ontology)
-           : Thursday : #02 The Ugly Integration (Legacy Normalization)
-    Week 2 : Tuesday : #05 Agent-Reported Completion Is Non-Authoritative (Gates)
-           : Thursday : #06 A Successful AI Demo Proves Almost Nothing (50-Scenario Evals)
-    Week 3 : Tuesday : #07 Auditability vs Observability (Hash Chains vs Spans)
-           : Thursday : #08 “We Saved 40 Hours” Isn't an ROI Calculation (EBITDA Bridge)
-    Week 4 : Tuesday : #12 What I Would Change Before a Live Customer (Senior Retrospective)
-```
-
-### The Vanguard Seven Breakdown
-
-| Order | Field Note | Strategic Objective in Recruiter Funnel | Direct Code Anchor |
-|---|---|---|---|
-| **1** | [**#01 — The Model Isn't the Deployment**](docs/field-notes/01-the-model-isnt-the-deployment.md) | Hook: Shifts attention from LLM weights to physical supply chain constraints and domain modeling. | [`fde_workbench/domain/ontology.py`](fde_workbench/domain/ontology.py) |
-| **2** | [**#02 — The Ugly Integration**](docs/field-notes/02-the-ugly-integration.md) | Technical Proof: Demonstrates willingness to build unglamorous plumbing (dirty Latin CSVs, regex normalization). | [`fde_workbench/integrations/legacy_connector.py`](fde_workbench/integrations/legacy_connector.py) |
-| **3** | [**#05 — Agent-Reported Completion Is Non-Authoritative**](docs/field-notes/05-agent-reported-completion.md) | Architecture Thesis: Shows why models cannot mutate state directly; introduces deterministic authority gating. | [`fde_workbench/domain/decisions.py`](fde_workbench/domain/decisions.py) |
-| **4** | [**#06 — A Successful AI Demo Proves Almost Nothing**](docs/field-notes/06-a-successful-ai-demo-proves-almost-nothing.md) | Safety Rigor: Replaces vibe checks with 50 operational scenarios and `unauthorized_actions == 0`. | [`fde_workbench/evals/harness.py`](fde_workbench/evals/harness.py) |
-| **5** | [**#07 — Auditability and Observability Are Different**](docs/field-notes/07-auditability-and-observability-are-different.md) | Systems Maturity: Decouples cryptographic compliance ledgers from runtime latency/cost spans. | [`fde_workbench/telemetry/tracer.py`](fde_workbench/telemetry/tracer.py) |
-| **6** | [**#08 — “We Saved 40 Hours” Isn't an ROI Calculation**](docs/field-notes/08-we-saved-40-hours-isnt-an-roi-calculation.md) | Executive Literacy: Translates cycle-time reduction into an auditable 10-step EBITDA bridge. | [`case-studies/customs-reconciliation/economics.md`](case-studies/customs-reconciliation/economics.md) |
-| **7** | [**#12 — What I Would Change Before a Live Customer**](docs/field-notes/12-what-i-would-change-before-a-live-customer.md) | Senior Engineering Judgment: A candid audit of missing IAM, OT firewalls, and SQLite concurrency. | Architecture Retrospective |
-
-### The Technical Reservoir (The 5 Follow-ups)
-Keep these 5 posts in reserve for mid-thread replies, follow-up deep-dives, or inbound recruiter inquiries:
-* **#03 (Provenance as a Primitive)**: Drop when someone asks about data validation or hallucination mitigation.
-* **#04 (Discovery Before Software)**: Drop when discussing stakeholder alignment or client intake.
-* **#09 (Multi-Platform Adapters)**: Drop when discussing Vertex AI vs. Azure OpenAI vs. Databricks portability.
-* **#10 & #11 (Customs & River Case Studies)**: Drop as deep-dive companion whitepapers.
 
 ---
 
@@ -322,7 +277,7 @@ The climax of the external validation campaign is not a glossy marketing case st
 > **Core Premise**: The synthetic workbench was a rigorous hypothesis. The operator's facility was physical reality. Here is what failed at the boundary, and how the architecture adapted.
 
 ### The Non-Spectacular Fidelity Principle
-In technical hiring loops and enterprise customer reviews:
+In enterprise customer reviews:
 * A claim like: *"Our pipeline reduced reconciliation time by 32%"* is useful.
 * But an empirical finding like:  
   > *"Our assumed workflow was flawed: we thought the broker's bottleneck was tariff classification, but 80% of their actual cycle time was spent resolving corrupted driver tax IDs from upstream Báscula weight tickets. We had to shift the integration boundary upstream to the scale terminal before the model was ever called."*  
@@ -334,7 +289,7 @@ It proves you are not a "demo engineer" who forces reality to fit an AI wrapper.
 
 ## 7. The Career Narrative Lock
 
-When presenting this work to hiring committees or executive clients, deliver this exact synthesis:
+When presenting this work to executive clients, use this summary:
 
 $$\begin{aligned}
 \mathbf{\text{“I didn’t build a portfolio pretending to be an FDE.}} \\
