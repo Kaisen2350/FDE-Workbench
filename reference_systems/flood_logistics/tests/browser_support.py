@@ -1,6 +1,7 @@
 """A real server in its own process, for tests that need to kill it or reach it with a browser."""
 
 import contextlib
+import http.client
 import os
 import random
 import socket
@@ -9,7 +10,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from typing import List
 
 APP = Path(__file__).resolve().parents[1]
 
@@ -57,3 +61,57 @@ class ServerProcess:
         if self.process:
             self.process.wait()
         self.process = None
+
+
+class LossyLink:
+    """Stands between the browser and the server. While `losing`, the server does the work but no answer to a sync comes back.
+
+    It works outside the browser because Safari's engine does not let a test intercept what a service worker handles.
+    """
+
+    def __init__(self, server: ServerProcess):
+        self.losing = False
+        self.lost: List[int] = []
+        link = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def relay(self) -> None:
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.close_connection = True
+                upstream = http.client.HTTPConnection("127.0.0.1", server.port, timeout=20)
+                try:
+                    upstream.request(self.command, self.path, body or None, dict(self.headers.items()))
+                    answer = upstream.getresponse()
+                    content = answer.read()
+                except OSError:
+                    return  # the server is down: the browser sees a closed connection
+                finally:
+                    upstream.close()
+                if link.losing and self.path == "/api/sync":
+                    link.lost.append(answer.status)
+                    return
+                self.send_response(answer.status)
+                for name, value in answer.getheaders():
+                    if name.lower() not in ("connection", "content-length", "transfer-encoding", "date", "server"):
+                        self.send_header(name, value)
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    self.wfile.write(content)
+
+            do_GET = do_POST = relay
+
+            def log_message(self, *_: object) -> None:
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http.daemon_threads = True
+        self.url = f"http://localhost:{self.http.server_port}"
+        Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.http.shutdown()
+        self.http.server_close()
