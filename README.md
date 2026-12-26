@@ -76,4 +76,4 @@ Issues are welcome in Spanish, Portuguese or English.
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)
