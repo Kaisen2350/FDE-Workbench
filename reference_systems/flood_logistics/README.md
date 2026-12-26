@@ -62,7 +62,7 @@ python -m playwright install chromium
 python tools/run_tests.py
 ```
 
-This runs the test classes in parallel. `python -m unittest` runs the same tests one after another. Browser tests are in `tests/test_offline_browser.py` and need Chrome, Edge or the browser that Playwright installs. To choose one, put the path of the program in `FLOOD_TEST_BROWSER`. The last line of the output says how many tests were skipped.
+This runs the test classes in parallel. `python -m unittest` runs the same tests one after another. Browser tests are in `tests/test_offline_browser.py` and need Chrome, Edge or the browser that Playwright installs. To choose one, put the path of the program in `FLOOD_TEST_BROWSER`. To use Firefox or the engine of Safari, install it with `python -m playwright install firefox webkit` and set `FLOOD_TEST_ENGINE` to `firefox` or `webkit`. That engine on Linux is not Safari on an iPhone. The last line of the output says how many tests were skipped.
 
 To run them on PostgreSQL, create a database used for nothing else. **The tests erase everything in it.**
 

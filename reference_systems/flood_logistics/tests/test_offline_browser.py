@@ -19,7 +19,9 @@ from tests.support import PASSWORD, WorkflowCase
 
 # FLOOD_TEST_BROWSER is the path of a Chrome or Edge program. Without it: Chrome on Linux, else the one Playwright installed.
 BROWSER = os.environ.get("FLOOD_TEST_BROWSER") or ("/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() else None)
-OPTIONS: Dict[str, Any] = {"executable_path": BROWSER, "args": ["--no-sandbox"], "headless": True}
+# FLOOD_TEST_ENGINE can be firefox or webkit (the engine of Safari), as installed by Playwright.
+ENGINE = os.environ.get("FLOOD_TEST_ENGINE", "chromium")
+OPTIONS: Dict[str, Any] = {"executable_path": BROWSER, "args": ["--no-sandbox"], "headless": True} if ENGINE == "chromium" else {"headless": True}
 WAIT = 10_000  # milliseconds
 
 try:
@@ -110,7 +112,7 @@ class OfflineBrowser(unittest.TestCase):
             raise AssertionError("flood_logistics/web is not here yet: merge the interface before running these tests")
         cls.playwright = sync_playwright().start()
         cls.addClassCleanup(cls.playwright.stop)
-        cls.browser = cls.playwright.chromium.launch(**OPTIONS)
+        cls.browser = getattr(cls.playwright, ENGINE).launch(**OPTIONS)
         cls.addClassCleanup(cls.browser.close)
 
     def setUp(self) -> None:
@@ -185,7 +187,7 @@ class OfflineBrowser(unittest.TestCase):
         self.run_as("campo", "dispatch.depart", dispatch_id=dispatch)
 
         def start_browser() -> Any:
-            context = self.playwright.chromium.launch_persistent_context(str(self.folder / "profile"), viewport={"width": 1280, "height": 900}, **OPTIONS)
+            context = getattr(self.playwright, ENGINE).launch_persistent_context(str(self.folder / "profile"), viewport={"width": 1280, "height": 900}, **OPTIONS)
             self.addCleanup(context.close)
             return context
         device = Device(start_browser(), self.server.url).open().log_in("campo")

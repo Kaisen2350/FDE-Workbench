@@ -10,7 +10,7 @@ Errors are `{"code", "message"}`. `code` is stable. `message` is Spanish text fo
 | `GET /api/snapshot` | Everything this person may see. The device keeps the last copy |
 | `POST /api/commands` | One online command, see below |
 | `POST /api/sync` `{operations: [...]}` | The device's queue, at most 200. See `OFFLINE_SYNC_CONTRACT.md` |
-| `GET /api/report` | Metrics (coordinator, auditor) |
+| `GET /api/report` | Metrics and the `pilot` figures for a trial (coordinator, auditor) |
 | `GET /api/report.zip` | Report, CSV files and the full audit log (auditor) |
 | `GET /api/history/{record_id}` | Audit entries of one record (coordinator, auditor) |
 | `GET /api/template/{lots or requests}.csv` | Empty import file |
